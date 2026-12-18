@@ -69,6 +69,7 @@
     "tinybench": "6.1.4",
     "ts-loader": "9.6.2",
     "typescript": "5.9.3",
+    "typescript7": "npm:typescript@7.1.2",
     "uql-orm": "0.102.6",
     "valibot": "1.5.0",
     "vite": "8.3.0",

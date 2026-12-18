@@ -6,9 +6,12 @@ import {
   type TransformSourceOptions,
   type TransformSourceResult,
 } from "@sqlbraid/compiler";
+import { sqlModule } from "./sql-module.js";
 
 /** Vite pre-transform options; include/exclude filtering applies before compiler work. */
 export interface SqlBraidViteOptions extends TransformSourceOptions {
+  /** Experimental .sql row factories for the TypeScript content mapper. */
+  readonly sqlFiles?: boolean;
   readonly include?: FilterPattern;
   readonly exclude?: FilterPattern;
 }
@@ -24,11 +27,11 @@ function cleanId(id: string): string {
   return id.split(/[?#]/u, 1)[0] ?? id;
 }
 
-function shouldTransform(id: string): boolean {
+function shouldTransform(id: string, sqlFile: boolean): boolean {
   const fileName = cleanId(id);
   return (
     !fileName.startsWith("\0") &&
-    SOURCE_EXTENSION.test(fileName) &&
+    (sqlFile || SOURCE_EXTENSION.test(fileName)) &&
     !/\.d\.(?:ts|mts|cts)$/u.test(fileName) &&
     !OUTPUT_PATH.test(fileName) &&
     !GENERATED_PATH.test(fileName)
@@ -59,7 +62,15 @@ export default function sqlbraid(options: SqlBraidViteOptions = {}): Plugin {
     name: "sqlbraid",
     enforce: "pre",
     transform(source, id) {
-      if (!shouldTransform(id) || !filter(cleanId(id))) return null;
+      const sqlFile = options.sqlFiles === true && id.endsWith(".sql");
+      if (!shouldTransform(id, sqlFile) || !filter(cleanId(id))) return null;
+      if (sqlFile) {
+        const { source: module } = sqlModule(source);
+        const result = transformSource(module, id + ".js");
+        const error = result.diagnostics.find((item) => item.severity === "error");
+        if (error) this.error(error.message);
+        return { code: result.code, map: null };
+      }
       const result: TransformSourceResult = transformSource(source, cleanId(id), options);
       for (const diagnostic of result.diagnostics) {
         const report = { ...diagnosticMessage(cleanId(id), source, diagnostic), name: "SQLBraidDiagnostic" };

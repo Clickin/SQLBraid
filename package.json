@@ -78,7 +78,7 @@
     "test:examples": "node tests/scripts/test-examples.mjs",
     "test:streaming": "vitest run pv15-runtime pv15-pg-mysql pv15-oracle-mssql pv15-sqlite tests/db",
     "test:routines": "vitest run pv15-contracts pv15-runtime pv15-pg-mysql pv15-oracle-mssql pv15-sqlite tests/db",
-    "test:vite": "vitest run --project unit tests/pv15-vite.test.ts",
+    "test:vite": "pnpm run build:packages && vitest run --project unit tests/pv15-vite.test.ts tests/sql-mapper.test.ts",
     "test:tanstack-start": "node tests/scripts/test-tanstack-start.mjs",
     "docs:build": "pnpm run support:validate && pnpm run docs:translations && pnpm run docs:snippets && node --test scripts/docs-history.test.mjs && pnpm --dir website build",
     "release:dry-run": "node scripts/release.mjs",
