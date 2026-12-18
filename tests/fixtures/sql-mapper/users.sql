@@ -1,7 +1,7 @@
-SELECT id FROM users
+SELECT id FROM users /* 사용자 */
 /*@braid where*/
-  AND team_id = ${team}
+  AND team_id = ${team: number}
   /*@braid if ${filter}*/
-    AND name = ${name}
+    AND name = ${name: string}
   /*@braid end*/
 /*@braid end*/

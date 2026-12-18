@@ -1,20 +1,24 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { createMessageConnection, StreamMessageReader, StreamMessageWriter } from "vscode-jsonrpc/node.js";
 import { createServer } from "vite";
 import { test } from "vitest";
 import sqlbraid from "@sqlbraid/vite";
 import type { RowQuery } from "@sqlbraid/core";
 
 const root = resolve("tests/fixtures/sql-mapper");
+const tsc = resolve("tests/node_modules/typescript7/bin/tsc");
 
 test("TypeScript 7.1 checks SQL imports and shows SQL and TS errors together", () => {
   function check(project: string) {
-    const result = spawnSync(
-      process.execPath,
-      [resolve("tests/node_modules/typescript7/bin/tsc"), "--noEmit", "--runExternalCode", "-p", project],
-      { cwd: root, encoding: "utf8", timeout: 10000 },
-    );
+    const result = spawnSync(process.execPath, [tsc, "--noEmit", "--runExternalCode", "-p", project], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 10000,
+    });
     if (result.error) throw result.error;
     return { status: result.status, output: result.stdout + result.stderr };
   }
@@ -23,8 +27,51 @@ test("TypeScript 7.1 checks SQL imports and shows SQL and TS errors together", (
   const invalid = check("errors.json");
   assert.notEqual(invalid.status, 0);
   assert.match(invalid.output, /invalid\.sql.*sqlbraid1001: Missing @braid end/);
+  assert.match(invalid.output, /conflict\.sql.*Conflicting types for SQL parameter id/);
+  assert.match(invalid.output, /condition\.sql.*SQL condition flag must be boolean/);
   assert.match(invalid.output, /errors\.ts.*TS2322/);
 }, 25000);
+
+test("TypeScript 7.1 maps a TS definition and SQL hover past UTF-8 text", async () => {
+  const server = spawn(process.execPath, [tsc, "--lsp", "--stdio"], { cwd: root });
+  const rpc = createMessageConnection(new StreamMessageReader(server.stdout), new StreamMessageWriter(server.stdin));
+  rpc.onRequest("client/registerCapability", () => null);
+  rpc.onRequest("workspace/configuration", ({ items }: { items: unknown[] }) => items.map(() => ({})));
+  rpc.listen();
+  try {
+    const rootUri = pathToFileURL(process.cwd()).href;
+    await rpc.sendRequest("initialize", {
+      processId: process.pid,
+      rootUri,
+      workspaceFolders: [{ uri: rootUri, name: "workspace" }],
+      capabilities: {},
+      initializationOptions: { runExternalCode: true },
+    });
+    await rpc.sendNotification("initialized", {});
+    async function open(name: string, languageId: string) {
+      const path = resolve(root, name);
+      const uri = pathToFileURL(path).href;
+      const text = readFileSync(path, "utf8");
+      await rpc.sendNotification("textDocument/didOpen", { textDocument: { uri, languageId, text, version: 1 } });
+      const lines = text.split("\n");
+      const line = lines.findIndex((value) => value.includes("team"));
+      const character = lines[line].lastIndexOf("team");
+      return { textDocument: { uri }, position: { line, character } };
+    }
+    const caller = await open("main.ts", "typescript");
+    const definitions = await rpc.sendRequest("textDocument/definition", caller);
+    const sql = await open("users.sql", "sql");
+    const range = { start: sql.position, end: { ...sql.position, character: sql.position.character + 4 } };
+    assert.deepEqual(definitions, [{ uri: sql.textDocument.uri, range }]);
+    const hover = await rpc.sendRequest<{ contents: { value: string } }>("textDocument/hover", sql);
+    assert.match(hover.contents.value, /team: number/);
+    await rpc.sendRequest("shutdown");
+    await rpc.sendNotification("exit");
+  } finally {
+    rpc.dispose();
+    server.kill();
+  }
+}, 15000);
 
 test("Vite loads the same SQL file, skips inactive reads and binds values", async () => {
   const server = await createServer({
@@ -57,9 +104,11 @@ test("Vite loads the same SQL file, skips inactive reads and binds values", asyn
       [2, name],
     );
     assert.ok(!active.segments.join("").includes(name));
+    assert.ok(!active.segments.join("").includes(": number"));
     const raw = await server.ssrLoadModule("/users.sql?raw");
     assert.match(raw.default, /@braid where/);
     await assert.rejects(server.ssrLoadModule("/expression.sql"), /Expected a named SQL parameter/);
+    await assert.rejects(server.ssrLoadModule("/conflict.sql"), /Conflicting types/);
     await assert.rejects(server.ssrLoadModule("/invalid.sql"), /Missing @braid end/);
   } finally {
     await server.close();

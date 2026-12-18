@@ -8,18 +8,18 @@ rpc.onRequest("initialize", (params: { protocolVersion?: number }) => ({
   diagnosticSource: "sqlbraid",
 }));
 rpc.onRequest("openProject", () => ({
-  configIdentity: "sqlbraid-sql-v1",
+  configIdentity: "sqlbraid-sql-v2",
   watchedFiles: [],
   optionDiagnostics: [],
 }));
 rpc.onRequest("transform", ({ content }: { content: string }) => {
-  const module = { extension: ".ts", mappings: [] };
   try {
-    return { ...module, text: sqlDeclaration(content) };
+    return { extension: ".ts", ...sqlDeclaration(content) };
   } catch (error) {
     // Report alongside semantic errors, not as a project-wide syntax failure.
     return {
-      ...module,
+      extension: ".ts",
+      mappings: [],
       text: "export default function query(): never { throw new Error(); }",
       diagnosticDirectives: {
         unusedExpectDirectiveDiagnostics: [

@@ -25,9 +25,9 @@ Write one row query in `users.sql`:
 ```sql
 SELECT id FROM users
 /*@braid where*/
-  AND team_id = ${team}
+  AND team_id = ${team: number}
   /*@braid if ${filter}*/
-    AND name = ${name}
+    AND name = ${name: string}
   /*@braid end*/
 /*@braid end*/
 ```
@@ -39,13 +39,21 @@ Import the query factory and declare the row type. The mapper does not infer col
 ```ts
 import users, { type Params } from "./users.sql";
 
-const params: Params = { team: 1, filter: false, name: "Kim" };
+const params: Params = { team: 1, filter: false };
 const query = users<{ id: number }>(params);
 ```
 
-Use only parameter names inside `${...}`. The mapper rejects JavaScript expressions.
-All names are required, even in inactive branches. Use booleans for `if` and `when`.
+Use `${name}` or add a type, as in `${name: string | null}`.
+The mapper accepts `string`, `number`, `boolean`, `bigint`, `Date` and `Uint8Array`, with an optional `| null`.
+A type applies to all uses of that name. The mapper rejects conflicting types and JavaScript expressions.
+The annotations only affect TypeScript. They do not convert values or set database parameter types.
+
+Use booleans for `if` and `when`. If `filter` is true, supply `name`. Otherwise, you can omit it.
+For more than six conditions, the mapper requires all parameters to limit TypeScript type expansion.
 Call the factory without arguments if the file has no parameters.
+
+In a trusted workspace, enable external code in the TypeScript language server.
+Use Go to Definition on a parameter in TypeScript to find its first occurrence in the SQL file.
 
 Run `tsc --noEmit --runExternalCode` only in trusted projects. This option lets TypeScript start the mapper process.
 Vite supplies the runtime module. TypeScript does not install a Node.js loader.
