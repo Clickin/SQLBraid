@@ -1,6 +1,6 @@
 {
   "name": "@sqlbraid/vite",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Vite integration for SQLBraid guarded-template lowering",
   "keywords": [
     "compiler",
@@ -32,8 +32,10 @@
     "access": "public"
   },
   "dependencies": {
-    "@sqlbraid/compiler": "workspace:^2.0.0",
+    "@sqlbraid/compiler": "workspace:^2.0.1",
+    "@sqlbraid/core": "workspace:^1.1.0",
     "@sqlbraid/template": "workspace:^1.0.5",
+    "typescript": "7.1.2",
     "vscode-jsonrpc": "8.2.0"
   },
   "devDependencies": {

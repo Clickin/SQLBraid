@@ -116,7 +116,7 @@ export function createLanguageService(options: LanguageServiceOptions): SqlBraid
       .join("\u0001");
     const cached = indexCache.get(key);
     if (cached) return cached;
-    const value = generatedIndexes(options);
+    const value = generatedIndexes(options, internalOptions.workspaceApi?.());
     cacheSet(indexCache, key, value, maxEntries);
     return value;
   }

@@ -6,6 +6,7 @@ export type SourceFileLoader = (fileName: string, cancellation?: Cancellation) =
 
 export interface InternalLanguageServiceOptions extends LanguageServiceOptions {
   readonly sourceFiles?: readonly string[];
+  readonly workspaceApi?: () => LanguageServiceOptions["api"];
   readonly isCurrent?: () => boolean;
   readonly sourceOptions?: (fileName: string, text: string) => LanguageServiceOptions | undefined;
   readonly [SOURCE_FILE_LOADER]?: SourceFileLoader;

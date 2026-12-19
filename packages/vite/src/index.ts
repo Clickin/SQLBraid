@@ -1,10 +1,10 @@
+import { API } from "typescript/sync";
 import { createFilter, type Plugin } from "vite";
 import {
   sourcePosition,
   transformSource,
   type CompileDiagnostic,
   type TransformSourceOptions,
-  type TransformSourceResult,
 } from "@sqlbraid/compiler";
 import { sqlModule, SqlFileError } from "./sql-module.js";
 
@@ -58,26 +58,39 @@ function diagnosticMessage(
  */
 export default function sqlbraid(options: SqlBraidViteOptions = {}): Plugin {
   const filter = createFilter(options.include, options.exclude);
+  let owned: API | undefined;
+  function transform(source: string, id: string, settings: TransformSourceOptions) {
+    if (!source.includes("@braid")) return null;
+    return transformSource(source, id, { ...settings, api: options.api ?? (owned ??= new API()) });
+  }
+  function close() {
+    owned?.close();
+    owned = undefined;
+  }
   return {
     name: "sqlbraid",
     enforce: "pre",
+    buildEnd: close,
+    closeBundle: close,
     transform(source, id) {
       const sqlFile = options.sqlFiles === true && id.endsWith(".sql");
       if (!shouldTransform(id, sqlFile) || !filter(cleanId(id))) return null;
       if (sqlFile) {
         let module: string;
         try {
-          module = sqlModule(source).source;
+          module = sqlModule(source, options).source;
         } catch (error) {
           if (!(error instanceof SqlFileError)) throw error;
           return this.error(error.message, error.start);
         }
-        const result = transformSource(module, id + ".js");
+        const result = transform(module, id + ".js", { dialect: options.dialect, limits: options.limits });
+        if (!result) return { code: module, map: null };
         const error = result.diagnostics.find((item) => item.severity === "error");
         if (error) this.error(error.message);
         return { code: result.code, map: null };
       }
-      const result: TransformSourceResult = transformSource(source, cleanId(id), options);
+      const result = transform(source, cleanId(id), options);
+      if (!result) return null;
       for (const diagnostic of result.diagnostics) {
         const report = { ...diagnosticMessage(cleanId(id), source, diagnostic), name: "SQLBraidDiagnostic" };
         if (diagnostic.severity === "warning") this.warn(report);

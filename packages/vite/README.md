@@ -11,7 +11,7 @@ Add `sqlbraid()` to your list of Vite plugins. The plugin supports TypeScript an
 
 ## Experimental SQL file imports
 
-Use TypeScript 7.1.2 and the default SQLBraid template tag. Set `sqlbraid({ sqlFiles: true })` in the Vite plugin list.
+Use TypeScript 7.1.2. Set `sqlbraid({ sqlFiles: true })` in the Vite plugin list.
 Add this top-level field to `tsconfig.json`:
 
 ```json
@@ -57,6 +57,9 @@ Use Go to Definition on a parameter in TypeScript to find its first occurrence i
 Hover over any occurrence in SQL to see the type. For setup and troubleshooting, see [Import SQL files](https://clickin.github.io/SQLBraid/latest/getting-started/sql-files/).
 
 Run `tsc --noEmit --runExternalCode` only in trusted projects. This option lets TypeScript start the mapper process.
+Vite uses `dialect` and `limits.maxNestingDepth` to parse SQL files. For a non-default dialect, install its SQLBraid package. The generated module imports its `sql` tag. Use inline templates for custom dialects.
+The TypeScript mapper does not read the Vite configuration. It uses PostgreSQL lexical rules and the default nesting limit. It can report errors for SQL that Vite accepts.
+
 Vite supplies the runtime module. TypeScript does not install a Node.js loader.
 
 See the [Vite integration guide](https://clickin.github.io/SQLBraid/latest/getting-started/vite/) and the [SQLBraid documentation](https://clickin.github.io/SQLBraid/).

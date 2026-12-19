@@ -39,11 +39,10 @@ export function queryNodeFor(
 ): ts.TaggedTemplateExpression | undefined {
   let found: ts.TaggedTemplateExpression | undefined;
   function visit(node: ts.Node): void {
-    if (found || !ts.isTaggedTemplateExpression(node)) {
-      if (!found) node.forEachChild(visit);
-      return;
-    }
-    if (node.getStart() === target.range.start && node.end === target.range.end) found = node;
+    if (found || node.pos > target.range.start || node.end < target.range.end) return;
+    if (ts.isTaggedTemplateExpression(node) && node.getStart() === target.range.start && node.end === target.range.end)
+      found = node;
+    else node.forEachChild(visit);
   }
   visit(sourceFile);
   return found;

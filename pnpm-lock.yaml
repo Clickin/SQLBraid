@@ -173,10 +173,10 @@ importers:
   extensions/vscode:
     dependencies:
       '@sqlbraid/cli':
-        specifier: workspace:1.2.0
+        specifier: workspace:1.2.1
         version: link:../../packages/cli
       '@sqlbraid/language-server':
-        specifier: workspace:2.0.0
+        specifier: workspace:2.0.1
         version: link:../../packages/language-server
       vscode-languageclient:
         specifier: 9.0.1
@@ -210,7 +210,7 @@ importers:
         specifier: workspace:^1.0.2
         version: link:../codegen
       '@sqlbraid/compiler':
-        specifier: workspace:^2.0.0
+        specifier: workspace:^2.0.1
         version: link:../compiler
       '@sqlbraid/core':
         specifier: workspace:^1.1.0
@@ -222,7 +222,7 @@ importers:
         specifier: workspace:^1.0.2
         version: link:../operations
       '@sqlbraid/tooling':
-        specifier: workspace:^2.0.0
+        specifier: workspace:^2.0.1
         version: link:../tooling
     devDependencies:
       '@sqlbraid/migrate':
@@ -265,7 +265,7 @@ importers:
   packages/language-server:
     dependencies:
       '@sqlbraid/compiler':
-        specifier: workspace:^2.0.0
+        specifier: workspace:^2.0.1
         version: link:../compiler
       '@sqlbraid/core':
         specifier: workspace:^1.1.0
@@ -274,7 +274,7 @@ importers:
         specifier: workspace:^1.0.3
         version: link:../metadata
       '@sqlbraid/tooling':
-        specifier: workspace:^2.0.0
+        specifier: workspace:^2.0.1
         version: link:../tooling
       vscode-languageserver:
         specifier: 9.0.1
@@ -460,7 +460,7 @@ importers:
         specifier: workspace:^1.0.2
         version: link:../codegen
       '@sqlbraid/compiler':
-        specifier: workspace:^2.0.0
+        specifier: workspace:^2.0.1
         version: link:../compiler
       '@sqlbraid/core':
         specifier: workspace:^1.1.0
@@ -478,11 +478,17 @@ importers:
   packages/vite:
     dependencies:
       '@sqlbraid/compiler':
-        specifier: workspace:^2.0.0
+        specifier: workspace:^2.0.1
         version: link:../compiler
+      '@sqlbraid/core':
+        specifier: workspace:^1.1.0
+        version: link:../core
       '@sqlbraid/template':
         specifier: workspace:^1.0.5
         version: link:../template
+      typescript:
+        specifier: 7.1.2
+        version: 7.1.2
       vscode-jsonrpc:
         specifier: 8.2.0
         version: 8.2.0
@@ -500,8 +506,11 @@ importers:
         specifier: 0.3.31
         version: 0.3.31
       '@sqlbraid/compiler':
-        specifier: workspace:^2.0.0
+        specifier: workspace:^2.0.1
         version: link:../compiler
+      typescript:
+        specifier: 7.1.2
+        version: 7.1.2
 
   tests:
     devDependencies:
