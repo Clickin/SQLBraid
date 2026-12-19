@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import * as ts from "typescript/sync";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import {
   checkProject,
   checkSource,
@@ -488,6 +488,40 @@ test("discovers explicit rows, command, and call tag helpers", () => {
       { name: "dbSql.call", kind: "call", type: "CallResult" },
       { name: "dbSql.call(contract)", kind: "call", type: undefined },
     ],
+  );
+});
+
+test("project setup releases the snapshot but not a borrowed API if checker setup fails", () => {
+  using api = new ts.API();
+  const project = "tests/fixtures/sql-mapper/tsconfig.json";
+  const snapshot = api.createSnapshot({
+    createPrograms: [{ rootFiles: [join(process.cwd(), "tests/fixtures/sql-mapper/main.ts")], compilerOptions: {} }],
+  });
+  const disposed = vi.fn(snapshot.dispose);
+  Object.defineProperty(snapshot, "dispose", { value: disposed });
+  Object.defineProperty(snapshot.operation.createdPrograms[0], "getProject", {
+    value: () => {
+      throw new Error("checker unavailable");
+    },
+  });
+  vi.spyOn(api, "createSnapshot").mockReturnValueOnce(snapshot);
+  assert.throws(() => createProjectContext(project, { api }), /checker unavailable/);
+  assert.equal(disposed.mock.calls.length, 1);
+  using context = createProjectContext(project, { api });
+  assert.ok(context.checker);
+});
+
+test("a mapped query inside a foreign tagged template keeps its row type", () => {
+  const source = `
+    import { sql } from "@sqlbraid/template";
+    interface UserRow { id: number }
+    declare const schema: import("@sqlbraid/core").StandardSchemaV1<unknown, UserRow>;
+    const outer = String.raw\`query: \${sql.rows(schema)\`SELECT id FROM users\`}\`;
+  `;
+  const overlay = createVirtualOverlay(source, join(tmpdir(), "nested-mapped.ts"), checkOptions);
+  assert.deepEqual(
+    overlay.queryTypes.map((query) => query.rowType),
+    ["UserRow"],
   );
 });
 

@@ -9,7 +9,7 @@ import { transformSource, checkSource } from "@sqlbraid/compiler";
 
 const require = createRequire(import.meta.url);
 const loader = require("../packages/webpack/dist/index.cjs");
-function invoke(source: string, options: unknown = {}, map?: unknown, file = "/src/query.ts") {
+function invoke(source: string, options: unknown = {}, map?: unknown, file = "/src/query.ts", compilation?: object) {
   const errors: Error[] = [];
   const warnings: Error[] = [];
   let cacheable = false;
@@ -23,6 +23,7 @@ function invoke(source: string, options: unknown = {}, map?: unknown, file = "/s
     loader.call(
       {
         resourcePath: file,
+        _compilation: compilation,
         getOptions: () => options,
         cacheable(value: boolean) {
           cacheable = value;
@@ -138,5 +139,35 @@ test("compiler checker preserves narrowing and mapper output for loader input", 
     );
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("parallel guarded loaders register one cleanup per compilation", async () => {
+  const closes: (() => void)[] = [];
+  const compilation = {
+    hooks: {
+      finishModules: {
+        tap(_name: string, close: () => void) {
+          closes.push(close);
+        },
+      },
+    },
+  };
+  const run = (id: number) =>
+    invoke(
+      "import { sql } from '@sqlbraid/template'; export const q=sql`SELECT 1 /*@braid if ${true}*/ WHERE id=1 /*@braid end*/`",
+      {},
+      undefined,
+      "/src/query" + id + ".ts",
+      compilation,
+    );
+  try {
+    await Promise.all([run(1), run(2)]);
+    assert.equal(closes.length, 1);
+    closes[0]();
+    await run(3);
+    assert.equal(closes.length, 2);
+  } finally {
+    closes.at(-1)?.();
   }
 });

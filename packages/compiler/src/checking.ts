@@ -300,13 +300,14 @@ export function createProjectContext(
   } = {},
 ): TypeScriptProjectContext {
   const api = options.api ?? new API();
+  let snapshot: ReturnType<typeof nativeSnapshot> | undefined;
   try {
     const parsed = readProject(api, projectFile);
     const compilerOptions = { ...parsed.compilerOptions, ...options.compilerOptions };
     const sources = new Map<string, string>();
     for (const [name, text] of options.sources ?? []) sources.set(resolve(name), text);
     const fileNames = [...new Set([...parsed.fileNames.map((name) => resolve(name)), ...sources.keys()])];
-    const snapshot = nativeSnapshot(api, fileNames, compilerOptions, sources);
+    snapshot = nativeSnapshot(api, fileNames, compilerOptions, sources);
     const program = snapshot.operation.createdPrograms[0];
     return {
       api,
@@ -315,10 +316,11 @@ export function createProjectContext(
       fileNames,
       program,
       checker: program.getProject().checker,
-      [Symbol.dispose]: () => (options.api ? snapshot.dispose() : api.close()),
+      [Symbol.dispose]: () => (options.api ? snapshot?.dispose() : api.close()),
     };
   } catch (error) {
-    if (!options.api) api.close();
+    if (options.api) snapshot?.dispose();
+    else api.close();
     throw error;
   }
 }

@@ -364,6 +364,7 @@ export function createWorkspace(options: WorkspaceOptions): ToolingWorkspace {
       key,
       options: {
         ...semanticOptions,
+        workspaceApi: () => api,
         // Borrow native handles only for synchronous work on the current snapshot.
         sourceOptions(fileName, text) {
           if (!context || context !== projectContext) return;

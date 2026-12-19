@@ -8,7 +8,7 @@ rpc.onRequest("initialize", (params: { protocolVersion?: number }) => ({
   diagnosticSource: "sqlbraid",
 }));
 rpc.onRequest("openProject", () => ({
-  configIdentity: "sqlbraid-sql-v3",
+  configIdentity: "sqlbraid-sql-v4",
   watchedFiles: [],
   optionDiagnostics: [],
 }));
@@ -22,7 +22,10 @@ rpc.onRequest("transform", ({ content }: { content: string }) => {
     return {
       extension: ".ts",
       mappings: [],
-      text: "export default function query(): never { throw new Error(); }",
+      text: `import type { sql } from "@sqlbraid/template";
+export type Params = never;
+declare function query<Row = unknown>(params?: unknown): ReturnType<typeof sql.rows<Row>>;
+export default query;`,
       diagnosticDirectives: {
         unusedExpectDirectiveDiagnostics: [
           { code: 1001, messageText: error instanceof Error ? error.message : String(error) },

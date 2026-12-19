@@ -25,6 +25,10 @@ import sqlbraid from "@sqlbraid/vite";
 export default defineConfig({ plugins: [sqlbraid({ sqlFiles: true })] });
 ```
 
+Vite parses SQL files with `dialect` and `limits.maxNestingDepth`. For a non-default dialect, install its SQLBraid package. The generated module imports its `sql` tag. Use inline templates for custom dialects.
+
+The TypeScript mapper does not read the Vite configuration. It uses PostgreSQL lexical rules and the default nesting limit. It can report errors for SQL that Vite accepts.
+
 **tsconfig.json**
 
 ```json

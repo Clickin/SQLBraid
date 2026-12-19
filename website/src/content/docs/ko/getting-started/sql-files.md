@@ -25,6 +25,10 @@ import sqlbraid from "@sqlbraid/vite";
 export default defineConfig({ plugins: [sqlbraid({ sqlFiles: true })] });
 ```
 
+Vite는 `dialect`와 `limits.maxNestingDepth`를 적용해 SQL 파일을 분석합니다. 기본 방언이 아니면 해당 SQLBraid 방언 패키지를 설치하세요. 생성된 모듈은 이 패키지의 `sql` 태그를 가져옵니다. 사용자 정의 방언에는 인라인 템플릿을 사용하세요.
+
+TypeScript 매퍼는 Vite 설정을 읽지 않습니다. PostgreSQL 어휘 규칙과 기본 중첩 한도를 사용하므로 Vite가 허용하는 SQL에도 오류를 표시할 수 있습니다.
+
 **tsconfig.json**
 
 ```json

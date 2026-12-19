@@ -7,6 +7,7 @@ import { createMessageConnection, StreamMessageReader, StreamMessageWriter } fro
 import { createServer } from "vite";
 import { test } from "vitest";
 import sqlbraid from "@sqlbraid/vite";
+import { dialect as mysqlDialect } from "@sqlbraid/mysql";
 import type { RowQuery } from "@sqlbraid/core";
 
 const root = resolve("tests/fixtures/sql-mapper");
@@ -30,6 +31,7 @@ test("TypeScript 7.1 checks SQL imports and shows SQL and TS errors together", (
   assert.match(invalid.output, /conflict\.sql\(2,14\).*Conflicting types for SQL parameter id/);
   assert.match(invalid.output, /condition\.sql.*SQL condition flag must be boolean/);
   assert.match(invalid.output, /errors\.ts.*TS2322/);
+  assert.doesNotMatch(invalid.output, /TS(?:2305|2614|2558|2554)/);
 }, 25000);
 
 test("TypeScript 7.1 maps a TS definition and SQL hover past UTF-8 text", async () => {
@@ -77,6 +79,31 @@ test("TypeScript 7.1 maps a TS definition and SQL hover past UTF-8 text", async 
     server.kill();
   }
 }, 15000);
+
+test("SQL files use the Vite dialect for plain and guarded queries and enforce nesting limits", async () => {
+  const server = await createServer({
+    root,
+    logLevel: "silent",
+    configFile: false,
+    plugins: [sqlbraid({ sqlFiles: true, dialect: mysqlDialect, limits: { maxNestingDepth: 1 } })],
+    server: { middlewareMode: true, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
+  try {
+    const modules = await Promise.all(["/mysql.sql", "/mysql-guarded.sql"].map((path) => server.ssrLoadModule(path)));
+    for (const { default: query } of modules as { default(params: { active: boolean; name: string }): RowQuery }[]) {
+      const rendered = query({ active: true, name: "Ada" }).render();
+      assert.equal(rendered.dialectId, "mysql");
+      assert.deepEqual(
+        rendered.parameters.map((p) => p.value),
+        ["Ada"],
+      );
+    }
+    await assert.rejects(server.ssrLoadModule("/users.sql"), /nesting limit exceeded/);
+  } finally {
+    await server.close();
+  }
+});
 
 test("Vite loads the same SQL file, skips inactive reads and binds values", async () => {
   const server = await createServer({

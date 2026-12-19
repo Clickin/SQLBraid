@@ -1,3 +1,5 @@
+import type { TransformSourceOptions } from "@sqlbraid/compiler";
+import { AUTHORING_MODULE_CATALOG } from "@sqlbraid/core";
 import { parseTemplate, postgresDialect, SqlRenderError } from "@sqlbraid/template";
 
 type Nodes = ReturnType<typeof parseTemplate>["nodes"];
@@ -15,7 +17,10 @@ export class SqlFileError extends Error {
 }
 
 // Only names cross into generated code. SQL text is never a JavaScript expression.
-export function sqlModule(content: string) {
+export function sqlModule(
+  content: string,
+  { dialect = postgresDialect, limits }: Pick<TransformSourceOptions, "dialect" | "limits"> = {},
+) {
   const names: string[] = [];
   const starts: number[] = [];
   const segments: string[] = [];
@@ -45,7 +50,13 @@ export function sqlModule(content: string) {
     fields.set(name, field);
     return "${params[" + JSON.stringify(name) + "]}";
   });
-  const source = `import { sql } from "@sqlbraid/template";
+  // The runtime tag must agree with the parser even when no guard is lowered.
+  const moduleSpecifier =
+    dialect.id === postgresDialect.id
+      ? "@sqlbraid/template"
+      : AUTHORING_MODULE_CATALOG.find((entry) => entry.dialectId === dialect.id)?.moduleSpecifier;
+  if (!moduleSpecifier) throw new SqlFileError("Use an inline SQL tag for a custom dialect.", 0, content.length);
+  const source = `import { sql } from ${JSON.stringify(moduleSpecifier)};
 export default function query(${names.length ? "params" : ""}) { return sql.rows\`${template}\`; }`;
   segments.push(content.slice(cursor));
   // Parse original SQL, not the escaped JavaScript wrapper. A hole occupies one parser unit.
@@ -61,7 +72,11 @@ export default function query(${names.length ? "params" : ""}) { return sql.rows
   }
   let ir: ReturnType<typeof parseTemplate>;
   try {
-    ir = parseTemplate(Object.assign(segments, { raw: segments.slice() }), postgresDialect.lexicalProfile);
+    ir = parseTemplate(
+      Object.assign(segments, { raw: segments.slice() }),
+      dialect.lexicalProfile,
+      limits?.maxNestingDepth,
+    );
   } catch (error) {
     if (!(error instanceof SqlRenderError)) throw error;
     const start = "start" in error && typeof error.start === "number" ? sqlOffset(error.start) : 0;

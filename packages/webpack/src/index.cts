@@ -1,6 +1,9 @@
 import type { SourceMap, TransformSourceOptions } from "@sqlbraid/compiler";
 
+import type { API } from "typescript/sync";
+
 interface LoaderContext {
+  readonly _compilation?: { hooks?: { finishModules?: { tap(name: string, close: () => void): void } } };
   readonly resourcePath: string;
   getOptions(): unknown;
   cacheable(flag: boolean): void;
@@ -38,6 +41,22 @@ function optionsFrom(value: unknown): Options {
   return { moduleSpecifiers, tagExport };
 }
 
+// Only retain a process when the host supplies a compilation cleanup hook.
+const apis = new WeakMap<object, API>();
+async function compilationApi({ _compilation }: LoaderContext) {
+  const finish = _compilation?.hooks?.finishModules;
+  if (!_compilation || !finish?.tap) return;
+  const { API } = await import("typescript/sync");
+  const existing = apis.get(_compilation);
+  if (existing) return existing;
+  const api = new API();
+  apis.set(_compilation, api);
+  finish.tap("sqlbraid", () => {
+    if (apis.delete(_compilation)) api.close();
+  });
+  return api;
+}
+
 function sqlbraid(this: LoaderContext, source: string, inputMap?: string | SourceMap | null): void {
   this.cacheable(true);
   const callback = this.async();
@@ -52,7 +71,8 @@ function sqlbraid(this: LoaderContext, source: string, inputMap?: string | Sourc
     const previousMap =
       inputMap == null ? undefined : typeof inputMap === "string" ? inputMap : JSON.stringify(inputMap);
     const upstream = previousMap ? new TraceMap(previousMap) : undefined;
-    const result = transformSource(source, this.resourcePath, options);
+    const api = source.includes("@braid") ? await compilationApi(this) : undefined;
+    const result = transformSource(source, this.resourcePath, { ...options, api });
     let failed = false;
     for (const diagnostic of result.diagnostics) {
       const position = sourcePosition(source, diagnostic.range.start);

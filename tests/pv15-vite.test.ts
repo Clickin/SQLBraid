@@ -43,7 +43,11 @@ async function invokePlugin(
 ): Promise<unknown> {
   const hook = plugin.transform;
   if (typeof hook !== "function") throw new Error("sqlbraid transform hook missing");
-  return hook.call(context as never, source, id);
+  try {
+    return await hook.call(context as never, source, id);
+  } finally {
+    if (typeof plugin.buildEnd === "function") await plugin.buildEnd.call(context as never);
+  }
 }
 
 test("first-party and configured custom tags preserve inactive-branch laziness", async () => {
@@ -364,4 +368,14 @@ test("Vite plugin filters generated modules and reports original diagnostics", a
     line: 2,
     column: 13,
   });
+});
+
+test("Vite leaves borrowed APIs open", async () => {
+  using api = new ts.API();
+  const source =
+    "import { sql } from '@sqlbraid/template'; export const q=sql`SELECT 1 /*@braid if ${true}*/ WHERE id=1 /*@braid end*/`";
+  const plugin = sqlbraid({ api });
+  await invokePlugin(plugin, {}, source, "/src/query.ts");
+  using retained = api.createSourceFile("probe.ts", "const ok=true");
+  assert.equal(retained.sourceFile.text, "const ok=true");
 });

@@ -19,13 +19,14 @@ export function targetForRelation(
   const keys = new Set(matches.map(({ model }) => evidenceKey(model)));
   return keys.size === 1 ? matches[0] : undefined;
 }
-export function generatedIndexes(options: LanguageServiceOptions): readonly GeneratedIndex[] {
+export function generatedIndexes(options: LanguageServiceOptions, shared = options.api): readonly GeneratedIndex[] {
   const indexes: GeneratedIndex[] = [];
   const targets = options.targets?.filter(
     (target) => target.generatedSource && target.generatedSource === target.generation?.source,
   );
   if (!targets?.length) return indexes;
-  using api = new API();
+  using owned = shared ? undefined : new API();
+  const api = shared ?? owned!;
   for (const target of targets) {
     if (!target.outFile || !target.generatedSource) continue;
     using retained = api.createSourceFile(target.outFile, target.generatedSource, {
