@@ -54,6 +54,7 @@ Call the factory without arguments if the file has no parameters.
 
 In a trusted workspace, enable external code in the TypeScript language server.
 Use Go to Definition on a parameter in TypeScript to find its first occurrence in the SQL file.
+Hover over any occurrence in SQL to see the type. For setup and troubleshooting, see [Import SQL files](https://clickin.github.io/SQLBraid/latest/getting-started/sql-files/).
 
 Run `tsc --noEmit --runExternalCode` only in trusted projects. This option lets TypeScript start the mapper process.
 Vite supplies the runtime module. TypeScript does not install a Node.js loader.

@@ -76,6 +76,11 @@ node dist/main.js
 
 출력은 `[{ id: '1', name: 'Ada' }]`입니다. `AND name = ...` 줄은 `name`이 `null`이 아닐 때만 SQL에 남습니다.
 
+## SQL 파일 가져오기
+
+쿼리를 별도 파일에 저장하려면 [SQL 파일 가져오기](/SQLBraid/ko/getting-started/sql-files/)를 보세요.
+`sqlFiles: true`는 Vite 변환을 활성화합니다. 타입 검사는 TypeScript 7.1 콘텐츠 매퍼가 담당합니다.
+
 ## 플러그인 옵션
 
 `@sqlbraid/vite`는 Vite 8을 대상으로 하며 사전 변환으로 실행됩니다. `@sqlbraid/*` 방언 루트와 `@sqlbraid/template`에서 import한 태그를 인식합니다. 애플리케이션이 태그를 감싸서 쓴다면 사용자 정의 태그를 설정하세요.

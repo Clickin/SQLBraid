@@ -6,7 +6,6 @@
 // line before the fence.
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -61,7 +60,7 @@ try {
       include: ["*.mts", "*.tsx", "globals.d.ts", "modules.d.ts"],
     }),
   );
-  const tsc = createRequire(join(testsRoot, "package.json")).resolve("typescript/bin/tsc");
+  const tsc = join(testsRoot, "node_modules/typescript/bin/tsc");
   const result = spawnSync(process.execPath, [tsc, "-p", workDir, "--pretty", "false"], { encoding: "utf8" });
   const byName = new Map(snippets.map((snippet) => [snippet.name, snippet]));
   const errors = [];

@@ -5,6 +5,7 @@ packages:
   - website
 
 allowBuilds:
+  "@swc/core": false
   "@vscode/vsce-sign": false
   better-sqlite3: true
   cpu-features: true

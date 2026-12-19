@@ -136,10 +136,16 @@
       "sourceDigest": "b761b49d75037ef59314dea07655f5e53323ad93b5915a4d682ae5978de21546"
     },
     {
+      "source": "website/src/content/docs/getting-started/sql-files.md",
+      "translation": "website/src/content/docs/ko/getting-started/sql-files.md",
+      "translationOf": "website/src/content/docs/getting-started/sql-files.md",
+      "sourceDigest": "e38ae25ec7d69a230fd1ac2fa05471755ee66a4ea4e4bc6652a27a095e9d1262"
+    },
+    {
       "source": "website/src/content/docs/getting-started/vite.md",
       "translation": "website/src/content/docs/ko/getting-started/vite.md",
       "translationOf": "website/src/content/docs/getting-started/vite.md",
-      "sourceDigest": "d87f3fb765d4929c9422c911cafbd81680a525c247dc800988f8eab024e0decf"
+      "sourceDigest": "879f70ac31e2e13ecaef072767859366941a2450cf94dcd8ef9c30bb304e3e0b"
     },
     {
       "source": "website/src/content/docs/index.mdx",

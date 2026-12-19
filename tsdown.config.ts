@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { API } from "typescript/sync";
 import { defineConfig, type UserConfig } from "tsdown";
 
 const shared: UserConfig = {
@@ -5,12 +7,12 @@ const shared: UserConfig = {
   platform: "node",
   fixedExtension: false,
   sourcemap: true,
-  dts: { sourcemap: true },
+  dts: { generator: "tsgo", resolver: "oxc", sourcemap: true },
   clean: true,
   minify: false,
   deps: { neverBundle: true },
   publint: { enabled: "ci-only", level: "error" },
-  attw: { enabled: "ci-only", level: "error" },
+  // Run ATTW on packed artifacts only. Its private compiler is not a build dependency.
   exports: false,
 
   tsconfig: "../../tsconfig.json",
@@ -49,7 +51,28 @@ export default defineConfig([
   packageBuild("packages/metadata", { index: "src/index.ts" }),
   packageBuild("packages/compiler", { index: "src/index.ts" }),
   packageBuild("packages/vite", { index: "src/index.ts", mapper: "src/mapper.ts" }),
-  { ...packageBuild("packages/webpack", { index: "src/index.cts" }), format: "cjs", fixedExtension: true },
+  {
+    ...packageBuild("packages/webpack", { index: "src/index.cts" }),
+    format: "cjs",
+    fixedExtension: true,
+    // The declaration bundler does not support CommonJS export assignments.
+    dts: false,
+    plugins: [
+      {
+        name: "webpack-loader-declaration",
+        generateBundle() {
+          using api = new API();
+          const fileName = "packages/webpack/src/index.cts";
+          const result = api.transpileDeclaration(readFileSync(fileName, "utf8"), {
+            fileName,
+            reportDiagnostics: true,
+          });
+          if (result.diagnostics?.length) this.error(result.diagnostics.map((d) => d.text).join("\n"));
+          this.emitFile({ type: "asset", fileName: "index.d.cts", source: result.outputText });
+        },
+      },
+    ],
+  },
   {
     ...packageBuild("packages/migrate", {
       index: "src/index.ts",

@@ -17,7 +17,7 @@ The database is an in-memory `node:sqlite` database that the server fills at sta
 
 ## Run it
 
-Use Node.js 22.18 or later.
+Use Node.js 22.18 or later. The example uses Next.js 16.5.3 and TypeScript 7.1.2.
 
 ```sh
 pnpm install

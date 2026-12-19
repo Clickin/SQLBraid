@@ -4,24 +4,38 @@ type Nodes = DiscoveredQuery["ir"]["nodes"];
 const bindType = "string | number | boolean | bigint | Date | Uint8Array | null";
 const parameter = /^([A-Za-z_]\w*)(?:\s*:\s*(string|number|boolean|bigint|Date|Uint8Array)(\s*\|\s*null)?)?$/u;
 
+export class SqlFileError extends Error {
+  constructor(
+    message: string,
+    readonly start: number,
+    readonly end: number,
+  ) {
+    super(message);
+  }
+}
+
 // Only names cross into generated code. SQL text is never a JavaScript expression.
 export function sqlModule(content: string) {
   const names: string[] = [];
-  const fields = new Map<string, { start: number; type?: string }>();
-  let offset = 0;
-  let bytes = 0;
+  const starts: number[] = [];
+  const fields = new Map<string, { type?: string }>();
   const template = content.replace(/\\|`|\$\{([^}]*)\}|\$\{/gu, (token, body: string | undefined, index: number) => {
     if (!token.startsWith("${")) return "\\" + token;
     const match = body && parameter.exec(body);
-    if (!match) throw new Error("Expected a named SQL parameter such as ${id} or ${id: number}.");
+    if (!match)
+      throw new SqlFileError(
+        "Expected a named SQL parameter such as ${id} or ${id: number}.",
+        index,
+        index + token.length,
+      );
     const [, name, type, nullable] = match;
     names.push(name);
-    bytes += Buffer.byteLength(content.slice(offset, index + 2));
-    offset = index + 2;
-    const field = fields.get(name) ?? { start: bytes };
+    starts.push(index + 2);
+    const field = fields.get(name) ?? {};
     if (type) {
       const declared = type + (nullable ? " | null" : "");
-      if (field.type && field.type !== declared) throw new Error(`Conflicting types for SQL parameter ${name}.`);
+      if (field.type && field.type !== declared)
+        throw new SqlFileError(`Conflicting types for SQL parameter ${name}.`, index + 2, index + 2 + name.length);
       field.type = declared;
     }
     fields.set(name, field);
@@ -29,11 +43,6 @@ export function sqlModule(content: string) {
   });
   const source = `import { sql } from "@sqlbraid/template";
 export default function query(${names.length ? "params" : ""}) { return sql.rows\`${template}\`; }`;
-  return { names, fields, source };
-}
-
-export function sqlDeclaration(content: string) {
-  const { names, fields, source } = sqlModule(content);
   const { queries, diagnostics } = discoverQueries(source, "query.js", {});
   if (!queries[0] || diagnostics.length) throw new Error(diagnostics[0]?.message ?? "Invalid SQL template.");
 
@@ -41,7 +50,8 @@ export function sqlDeclaration(content: string) {
   function branch(index: number, children: Nodes, otherwise = "{}"): string {
     const name = names[index];
     const field = fields.get(name)!;
-    if (field.type && field.type !== "boolean") throw new Error(`SQL condition ${name} must be boolean.`);
+    if (field.type && field.type !== "boolean")
+      throw new SqlFileError(`SQL condition ${name} must be boolean.`, starts[index], starts[index] + name.length);
     field.type = "boolean";
     conditions++;
     return `({ ${name}: true } & ${required(children)} | { ${name}: false } & ${otherwise})`;
@@ -65,16 +75,36 @@ export function sqlDeclaration(content: string) {
   const requirements = required(queries[0].ir.nodes);
   // Bound TypeScript's intersection-of-unions expansion for independent guards.
   const params = conditions > 0 && conditions <= 6 ? `Partial<Fields> & ${requirements}` : "Fields";
+  return { source, names, starts, fields, params };
+}
+
+export function sqlDeclaration(content: string) {
+  const { names, starts, fields, params } = sqlModule(content);
   let text = `import type { sql } from "@sqlbraid/template";\ntype Fields = {\n`;
-  const mappings: number[][] = [];
+  const positions = new Map<string, number>();
   for (const [name, field] of fields) {
-    // This virtual prefix contains only ASCII, so its length is also its UTF-8 byte count.
-    // Alias: hover, definition, type definition, implementation, references, highlights.
-    mappings.push([text.length, name.length, field.start, name.length, 2, 1 | 8 | 16 | 32 | 64 | 128]);
+    positions.set(name, text.length);
     text += `${name}: ${field.type ?? bindType};\n`;
   }
   text += `};\nexport type Params = ${params};
 declare function query<Row = unknown>(${fields.size ? "params: Params" : ""}): ReturnType<typeof sql.rows<Row>>;
 export default query;`;
+  // The virtual prefix is ASCII. SQL offsets in the mapper protocol are UTF-8 bytes.
+  let offset = 0;
+  let bytes = 0;
+  const mappings = names.map((name, index) => {
+    bytes += Buffer.byteLength(content.slice(offset, starts[index]));
+    offset = starts[index];
+    // Each alias needs a distinct virtual span. Reference the original property.
+    let position = positions.get(name);
+    if (position === undefined) {
+      text += "\n({} as Fields).";
+      position = text.length;
+      text += name + ";";
+    }
+    positions.delete(name);
+    // Alias: hover, definition, type definition, implementation, references, highlights.
+    return [position, name.length, bytes, name.length, 2, 1 | 8 | 16 | 32 | 64 | 128];
+  });
   return { text, mappings };
 }

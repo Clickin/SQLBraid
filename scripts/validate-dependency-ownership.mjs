@@ -3,7 +3,8 @@ import { builtinModules } from "node:module";
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { API } from "typescript/sync";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const testsRoot = join(root, "tests");
@@ -66,7 +67,8 @@ const forbiddenRootDependencies = new Set([
   "webpack",
   "@rspack/core",
   "next",
-  "ts-loader",
+  "swc-loader",
+  "@swc/core",
   "react",
   "react-dom",
 ]);
@@ -94,8 +96,8 @@ const movedScripts = [
 ];
 const builtin = new Set(["bun", ...builtinModules, ...builtinModules.map((name) => `node:${name}`)]);
 function importSpecifiers(path, source) {
-  const scriptKind = /\.(?:ts|mts|cts)$/u.test(path) ? ts.ScriptKind.TS : ts.ScriptKind.JS;
-  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, scriptKind);
+  const retained = api.createSourceFile(path, source);
+  const file = retained.sourceFile;
   const imports = [];
   function visit(node) {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
@@ -103,7 +105,7 @@ function importSpecifiers(path, source) {
       const runtime =
         clause === undefined
           ? true
-          : !clause.isTypeOnly &&
+          : clause.phaseModifier !== ts.SyntaxKind.TypeKeyword &&
             (clause.name !== undefined ||
               ts.isNamespaceImport(clause.namedBindings) ||
               (ts.isNamedImports(clause.namedBindings) &&
@@ -125,9 +127,10 @@ function importSpecifiers(path, source) {
     ) {
       imports.push({ specifier: node.arguments[0].text, runtime: true });
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   }
   visit(file);
+  retained.dispose();
   return imports;
 }
 
@@ -177,52 +180,56 @@ for (const script of movedScripts) {
 
 const testFiles = (await sourceFiles(testsRoot)).filter((path) => !path.startsWith(`${testsRoot}/fixtures/`));
 const testImports = new Set();
-for (const path of testFiles) {
-  const source = await readFile(path, "utf8");
-  for (const { specifier } of importSpecifiers(path, source)) {
-    const name = packageName(specifier);
-    if (name && name !== "sqlbraid") testImports.add(name);
-  }
-}
-const missingTests = [...testImports].filter((name) => !testsDependencies.has(name));
-if (missingTests.length)
-  throw new Error(`Tests package does not declare imported dependencies: ${missingTests.sort().join(", ")}`);
-
-for (const packageDirectory of (await readdir(join(root, "packages"), { withFileTypes: true })).filter((entry) =>
-  entry.isDirectory(),
-)) {
-  const packageRoot = join(root, "packages", packageDirectory.name);
-  const manifest = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"));
-  const declared = new Set(
-    Object.keys({
-      ...manifest.dependencies,
-      ...manifest.optionalDependencies,
-      ...manifest.peerDependencies,
-      ...manifest.devDependencies,
-    }),
-  );
-  const production = new Set(
-    Object.keys({
-      ...manifest.dependencies,
-      ...manifest.optionalDependencies,
-      ...manifest.peerDependencies,
-    }),
-  );
-  const imports = new Map();
-  for (const path of await sourceFiles(join(packageRoot, "src"))) {
+const api = new API();
+try {
+  for (const path of testFiles) {
     const source = await readFile(path, "utf8");
-    for (const { specifier, runtime } of importSpecifiers(path, source)) {
+    for (const { specifier } of importSpecifiers(path, source)) {
       const name = packageName(specifier);
-      if (name && name !== manifest.name) imports.set(name, (imports.get(name) ?? false) || runtime);
+      if (name && name !== "sqlbraid") testImports.add(name);
     }
   }
-  const missing = [...imports]
-    .filter(([name, runtime]) => (runtime ? !production.has(name) : !declared.has(name)))
-    .map(([name]) => name);
-  if (missing.length)
-    throw new Error(`${manifest.name} source imports undeclared packages: ${missing.sort().join(", ")}`);
-}
+  const missingTests = [...testImports].filter((name) => !testsDependencies.has(name));
+  if (missingTests.length)
+    throw new Error(`Tests package does not declare imported dependencies: ${missingTests.sort().join(", ")}`);
 
+  for (const packageDirectory of (await readdir(join(root, "packages"), { withFileTypes: true })).filter((entry) =>
+    entry.isDirectory(),
+  )) {
+    const packageRoot = join(root, "packages", packageDirectory.name);
+    const manifest = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"));
+    const declared = new Set(
+      Object.keys({
+        ...manifest.dependencies,
+        ...manifest.optionalDependencies,
+        ...manifest.peerDependencies,
+        ...manifest.devDependencies,
+      }),
+    );
+    const production = new Set(
+      Object.keys({
+        ...manifest.dependencies,
+        ...manifest.optionalDependencies,
+        ...manifest.peerDependencies,
+      }),
+    );
+    const imports = new Map();
+    for (const path of await sourceFiles(join(packageRoot, "src"))) {
+      const source = await readFile(path, "utf8");
+      for (const { specifier, runtime } of importSpecifiers(path, source)) {
+        const name = packageName(specifier);
+        if (name && name !== manifest.name) imports.set(name, (imports.get(name) ?? false) || runtime);
+      }
+    }
+    const missing = [...imports]
+      .filter(([name, runtime]) => (runtime ? !production.has(name) : !declared.has(name)))
+      .map(([name]) => name);
+    if (missing.length)
+      throw new Error(`${manifest.name} source imports undeclared packages: ${missing.sort().join(", ")}`);
+  }
+} finally {
+  api.close();
+}
 for (const name of [...testImports].filter((dependency) => testsDependencies.has(dependency)).sort()) {
   const manifestPath = join(testsRoot, "node_modules", ...name.split("/"), "package.json");
   try {

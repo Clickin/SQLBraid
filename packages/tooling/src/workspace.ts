@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
-import ts from "typescript";
 import { createProjectContext, type TypeScriptProjectContext } from "@sqlbraid/compiler";
 import { AUTHORING_MODULE_CATALOG } from "@sqlbraid/core";
 import { generateModels, type CodegenResult } from "@sqlbraid/codegen";
@@ -77,14 +76,6 @@ function isSourceFile(fileName: string): boolean {
   return SOURCE_EXTENSIONS.has(extname(fileName).toLowerCase());
 }
 
-function scriptKind(fileName: string): ts.ScriptKind {
-  const extension = extname(fileName).toLowerCase();
-  if (extension === ".tsx") return ts.ScriptKind.TSX;
-  if (extension === ".jsx") return ts.ScriptKind.JSX;
-  if (extension === ".js" || extension === ".mjs" || extension === ".cjs") return ts.ScriptKind.JS;
-  return ts.ScriptKind.TS;
-}
-
 function touch<T>(cache: Map<string, T>, key: string, value: T, limit: number): void {
   cache.delete(key);
   cache.set(key, value);
@@ -155,30 +146,6 @@ function projectOptions(options: LanguageServiceOptions, context?: TypeScriptPro
   };
 }
 
-function currentProgram(
-  context: TypeScriptProjectContext,
-  documents: ReadonlyMap<string, SourceDocument>,
-  rootPath: string,
-): ts.Program {
-  if (documents.size === 0) return context.program;
-  const host = ts.createCompilerHost(context.compilerOptions, true);
-  const roots = [...new Set([...context.fileNames, ...documents.keys()])];
-  const documentFor = (fileName: string): SourceDocument | undefined =>
-    documents.get(canonicalPath(fileName, rootPath));
-  const defaultGetSourceFile = host.getSourceFile.bind(host);
-  host.getSourceFile = (fileName, languageVersion, onError, shouldCreateNewSourceFile) => {
-    const document = documentFor(fileName);
-    return document
-      ? ts.createSourceFile(fileName, document.sourceText, languageVersion, true, scriptKind(fileName))
-      : defaultGetSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile);
-  };
-  const defaultReadFile = host.readFile.bind(host);
-  host.readFile = (fileName) => documentFor(fileName)?.sourceText ?? defaultReadFile(fileName);
-  const defaultFileExists = host.fileExists.bind(host);
-  host.fileExists = (fileName) => documentFor(fileName) !== undefined || defaultFileExists(fileName);
-  return ts.createProgram(roots, context.compilerOptions, host);
-}
-
 /** Create a bounded workspace that owns source/config/metadata caches and invalidates semantic services by revision. */
 export function createWorkspace(options: WorkspaceOptions): ToolingWorkspace {
   const rootPath = canonicalPath(options.rootPath, process.cwd());
@@ -201,20 +168,26 @@ export function createWorkspace(options: WorkspaceOptions): ToolingWorkspace {
   async function loadProjectContext(cancellation?: Cancellation): Promise<TypeScriptProjectContext | undefined> {
     const path = projectFile(rootPath);
     if (!path) {
+      projectContext?.[Symbol.dispose]();
       projectContext = undefined;
       projectContextKey = undefined;
       return undefined;
     }
     checkCancellation(cancellation);
     const evidence = await fileEvidence(path, fileCache, maxEntries, cancellation);
-    if (evidence?.key === projectContextKey) return projectContext;
+    const key = `${evidence?.key}:${revision}`;
+    if (key === projectContextKey) return projectContext;
+    projectContext?.[Symbol.dispose]();
+    projectContext = undefined;
     try {
-      projectContext = createProjectContext(path, { compilerOptions: options.compilerOptions });
+      projectContext = createProjectContext(path, {
+        compilerOptions: options.compilerOptions,
+        sources: new Map([...documents].map(([name, document]) => [name, document.sourceText])),
+      });
     } catch {
       // A malformed project must not prevent conservative source inspection.
-      projectContext = undefined;
     }
-    projectContextKey = evidence?.key;
+    projectContextKey = key;
     return projectContext;
   }
 
@@ -383,12 +356,11 @@ export function createWorkspace(options: WorkspaceOptions): ToolingWorkspace {
       sources: sources.map((source) => [source.fileName, source.version, digest(source.sourceText)]),
       sourceFiles,
     });
-    const program = context ? currentProgram(context, documents, rootPath) : undefined;
     return {
       key,
       options: {
         ...semanticOptions,
-        ...(program ? { program, typeChecker: program.getTypeChecker() } : {}),
+        ...(context ? { program: context.program, typeChecker: context.checker } : {}),
       },
       metadata,
       targets,
@@ -491,6 +463,7 @@ export function createWorkspace(options: WorkspaceOptions): ToolingWorkspace {
     invalidate() {
       semanticService = undefined;
       semanticKey = undefined;
+      projectContext?.[Symbol.dispose]();
       projectContext = undefined;
       projectContextKey = undefined;
       configCache.clear();
@@ -506,6 +479,7 @@ export function createWorkspace(options: WorkspaceOptions): ToolingWorkspace {
       configCache.clear();
       semanticService = undefined;
       semanticKey = undefined;
+      projectContext?.[Symbol.dispose]();
       projectContext = undefined;
       projectContextKey = undefined;
     },

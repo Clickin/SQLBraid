@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import ts from "typescript";
+import * as ts from "typescript/sync";
 
 const scriptRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const FIRST_PARTY_PACKAGES = ["postgres", "mysql", "mariadb", "sqlite", "oracle", "mssql", "bun-sql"];
@@ -197,6 +197,7 @@ async function loadSourceModule(packageName, root) {
   const sourcePath = join(root, "packages", packageName, "src", "type-policy.ts");
   const source = await readFile(sourcePath, "utf8");
   const temp = await mkdtemp(join(root, ".sqlbraid-policy-source-"));
+  const api = new ts.API();
   try {
     const coreSourceDir = join(root, "packages", "core", "src");
     const coreFiles = (await readdir(coreSourceDir)).filter((file) => file.endsWith(".ts"));
@@ -206,12 +207,15 @@ async function loadSourceModule(packageName, root) {
         const filePath = join(coreSourceDir, file);
         const sourceText = await readFile(filePath, "utf8");
         const outputPath = join(temp, file.replace(/\.ts$/u, ".js"));
-        await writeFile(outputPath, ts.transpileModule(sourceText, { compilerOptions, fileName: filePath }).outputText);
+        await writeFile(
+          outputPath,
+          api.transpileModule(sourceText, { compilerOptions, fileName: filePath }).outputText,
+        );
       }),
     );
     const coreOut = join(temp, "index.js");
     const policyOut = join(temp, `${packageName}.mjs`);
-    let policyJavaScript = ts.transpileModule(source, { compilerOptions, fileName: sourcePath }).outputText;
+    let policyJavaScript = api.transpileModule(source, { compilerOptions, fileName: sourcePath }).outputText;
     policyJavaScript = policyJavaScript
       .replaceAll('"@sqlbraid/core"', JSON.stringify(pathToFileURL(coreOut).href))
       .replaceAll("'@sqlbraid/core'", JSON.stringify(pathToFileURL(coreOut).href));
@@ -219,6 +223,7 @@ async function loadSourceModule(packageName, root) {
     const module = await import(`${pathToFileURL(policyOut).href}?source=${Date.now()}`);
     return { module, sourcePath };
   } finally {
+    api.close();
     await rm(temp, { recursive: true, force: true });
   }
 }

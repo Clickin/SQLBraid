@@ -3,7 +3,7 @@ import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { test } from "vitest";
-import ts from "typescript";
+import * as ts from "typescript/sync";
 import { TraceMap, originalPositionFor } from "@jridgewell/trace-mapping";
 import { transformSource, checkSource } from "@sqlbraid/compiler";
 

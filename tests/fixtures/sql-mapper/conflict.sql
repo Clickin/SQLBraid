@@ -1,1 +1,2 @@
-SELECT ${id: number}, ${id: string}
+SELECT ${id: number},
+  /* 한글 */ ${id: string}

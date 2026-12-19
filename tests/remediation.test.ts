@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { test } from "vitest";
-import ts from "typescript";
+import * as ts from "typescript/sync";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { createStatementBindingDescription, parameterizedSql } from "@sqlbraid/core";
 import type { RenderedStatement, StatementBindingContext } from "@sqlbraid/core";
@@ -296,7 +296,7 @@ test("project checking keeps one TypeScript program for re-exported tags and imp
       }),
     );
     const projectFile = join(directory, "tsconfig.json");
-    const context = createProjectContext(projectFile);
+    using context = createProjectContext(projectFile);
     assert.ok(context.fileNames.includes(join(directory, "main.ts")));
     assert.ok(context.fileNames.includes(join(directory, "bar.ts")));
     assert.ok(context.fileNames.includes(join(directory, "types.ts")));
@@ -354,7 +354,7 @@ test("project checking preserves TSX, MTS, and CTS source identities", () => {
         include: ["*.tsx", "*.mts", "*.cts", "*.d.ts"],
       }),
     );
-    const context = createProjectContext(projectFile);
+    using context = createProjectContext(projectFile);
     assert.ok(context.fileNames.includes(join(directory, "view.tsx")));
     assert.ok(context.fileNames.includes(join(directory, "module.mts")));
     assert.ok(context.fileNames.includes(join(directory, "module.cts")));
@@ -414,12 +414,12 @@ test("emits directive prologues, preserves compiler options, and maps generated 
     "sqlbraid-options.ts",
     {
       moduleSpecifier: "@sqlbraid/template",
-      compilerOptions: { target: ts.ScriptTarget.ES5, module: ts.ModuleKind.CommonJS, sourceMap: false },
+      compilerOptions: { target: ts.ScriptTarget.ES2015, module: ts.ModuleKind.CommonJS, sourceMap: false },
     },
   );
   assert.equal(commonJs.sourceMapText, undefined);
   assert.match(commonJs.outputText, /require\(["']@sqlbraid\/template["']\)/u);
-  assert.doesNotMatch(commonJs.outputText, /=>/u);
+  assert.match(commonJs.outputText, /=>/u);
 });
 
 test("AST lowering is hygienic and preserves side effects, this, choose order, and multiple queries", async () => {

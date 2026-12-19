@@ -11,7 +11,9 @@ async function copyDataset(): Promise<string> {
   await cp(join(root, "support"), join(destination, "support"), { recursive: true });
   await cp(join(root, ".github/workflows"), join(destination, ".github/workflows"), { recursive: true });
   await cp(join(root, "package.json"), join(destination, "package.json"));
-  for (const directory of await readdir(join(root, "packages"))) {
+  for (const entry of await readdir(join(root, "packages"), { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const directory = entry.name;
     await mkdir(join(destination, "packages", directory), { recursive: true });
     await cp(
       join(root, "packages", directory, "package.json"),

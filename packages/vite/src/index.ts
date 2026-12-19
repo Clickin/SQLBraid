@@ -6,7 +6,7 @@ import {
   type TransformSourceOptions,
   type TransformSourceResult,
 } from "@sqlbraid/compiler";
-import { sqlModule } from "./sql-module.js";
+import { sqlModule, SqlFileError } from "./sql-module.js";
 
 /** Vite pre-transform options; include/exclude filtering applies before compiler work. */
 export interface SqlBraidViteOptions extends TransformSourceOptions {
@@ -65,7 +65,13 @@ export default function sqlbraid(options: SqlBraidViteOptions = {}): Plugin {
       const sqlFile = options.sqlFiles === true && id.endsWith(".sql");
       if (!shouldTransform(id, sqlFile) || !filter(cleanId(id))) return null;
       if (sqlFile) {
-        const { source: module } = sqlModule(source);
+        let module: string;
+        try {
+          module = sqlModule(source).source;
+        } catch (error) {
+          if (!(error instanceof SqlFileError)) throw error;
+          return this.error(error.message, error.start);
+        }
         const result = transformSource(module, id + ".js");
         const error = result.diagnostics.find((item) => item.severity === "error");
         if (error) this.error(error.message);

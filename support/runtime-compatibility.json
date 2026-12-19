@@ -3,7 +3,7 @@
   "build": {
     "runtime": {
       "id": "node",
-      "version": "22.18.0"
+      "version": "26.15.0"
     },
     "command": "pnpm run build:packages"
   },

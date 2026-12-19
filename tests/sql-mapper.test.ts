@@ -10,7 +10,7 @@ import sqlbraid from "@sqlbraid/vite";
 import type { RowQuery } from "@sqlbraid/core";
 
 const root = resolve("tests/fixtures/sql-mapper");
-const tsc = resolve("tests/node_modules/typescript7/bin/tsc");
+const tsc = resolve("tests/node_modules/typescript/bin/tsc");
 
 test("TypeScript 7.1 checks SQL imports and shows SQL and TS errors together", () => {
   function check(project: string) {
@@ -27,7 +27,7 @@ test("TypeScript 7.1 checks SQL imports and shows SQL and TS errors together", (
   const invalid = check("errors.json");
   assert.notEqual(invalid.status, 0);
   assert.match(invalid.output, /invalid\.sql.*sqlbraid1001: Missing @braid end/);
-  assert.match(invalid.output, /conflict\.sql.*Conflicting types for SQL parameter id/);
+  assert.match(invalid.output, /conflict\.sql\(2,14\).*Conflicting types for SQL parameter id/);
   assert.match(invalid.output, /condition\.sql.*SQL condition flag must be boolean/);
   assert.match(invalid.output, /errors\.ts.*TS2322/);
 }, 25000);
@@ -55,7 +55,7 @@ test("TypeScript 7.1 maps a TS definition and SQL hover past UTF-8 text", async 
       await rpc.sendNotification("textDocument/didOpen", { textDocument: { uri, languageId, text, version: 1 } });
       const lines = text.split("\n");
       const line = lines.findIndex((value) => value.includes("team"));
-      const character = lines[line].lastIndexOf("team");
+      const character = languageId === "sql" ? lines[line].indexOf("${team") + 2 : lines[line].indexOf("team");
       return { textDocument: { uri }, position: { line, character } };
     }
     const caller = await open("main.ts", "typescript");
@@ -65,6 +65,11 @@ test("TypeScript 7.1 maps a TS definition and SQL hover past UTF-8 text", async 
     assert.deepEqual(definitions, [{ uri: sql.textDocument.uri, range }]);
     const hover = await rpc.sendRequest<{ contents: { value: string } }>("textDocument/hover", sql);
     assert.match(hover.contents.value, /team: number/);
+    const repeated = await rpc.sendRequest<{ contents: { value: string } }>("textDocument/hover", {
+      ...sql,
+      position: { ...sql.position, character: sql.position.character + "team: number} OR owner_team = ${".length },
+    });
+    assert.match(repeated.contents.value, /team: number/);
     await rpc.sendRequest("shutdown");
     await rpc.sendNotification("exit");
   } finally {
@@ -95,20 +100,24 @@ test("Vite loads the same SQL file, skips inactive reads and binds values", asyn
     }).render();
     assert.deepEqual(
       inactive.parameters.map((p) => p.value),
-      [1],
+      [1, 1],
     );
     const name = "한글' OR 1=1 --";
     const active = users({ team: 2, filter: true, name }).render();
     assert.deepEqual(
       active.parameters.map((p) => p.value),
-      [2, name],
+      [2, 2, name],
     );
     assert.ok(!active.segments.join("").includes(name));
     assert.ok(!active.segments.join("").includes(": number"));
     const raw = await server.ssrLoadModule("/users.sql?raw");
     assert.match(raw.default, /@braid where/);
     await assert.rejects(server.ssrLoadModule("/expression.sql"), /Expected a named SQL parameter/);
-    await assert.rejects(server.ssrLoadModule("/conflict.sql"), /Conflicting types/);
+    await assert.rejects(server.ssrLoadModule("/conflict.sql"), {
+      message: /Conflicting types/,
+      loc: { file: resolve(root, "conflict.sql"), line: 2, column: 13 },
+    });
+    await assert.rejects(server.ssrLoadModule("/condition.sql"), /SQL condition flag must be boolean/);
     await assert.rejects(server.ssrLoadModule("/invalid.sql"), /Missing @braid end/);
   } finally {
     await server.close();
