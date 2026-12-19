@@ -145,7 +145,8 @@ test("dispatch defaults to certification and version tags trigger all three vali
   assert.equal(release.on.workflow_dispatch?.inputs?.prior_run_id?.type, "string");
   assert.equal(release.on.workflow_dispatch?.inputs?.candidate_tag?.default, "");
   assert.equal(release.on.workflow_dispatch?.inputs?.candidate_tag?.type, "string");
-  for (const workflow of [release, runtime, docs]) assert.ok(workflow.on.push?.tags?.includes("v*"));
+  for (const workflow of [release, runtime]) assert.ok(workflow.on.push?.tags?.includes("v*"));
+  assert.deepEqual(docs.on.push?.tags, ["v[0-9]*"]);
   for (const workflow of [release, runtime]) assert.ok(workflow.on.push?.tags?.includes("*-v*"));
   assert.ok(!docs.on.push?.tags?.includes("*-v*"));
   assert.equal(release.jobs["release-bootstrap"], undefined);
@@ -611,6 +612,7 @@ test("preparation executes facade and package-specific release selection", () =>
     for (const [slug, version] of [
       ["sqlbraid", "1.4.0"],
       ["postgres", "2.3.0"],
+      ["vite", "2.0.1"],
     ]) {
       mkdirSync(join(directory, "packages", slug), { recursive: true });
       writeFileSync(join(directory, "packages", slug, "package.json"), JSON.stringify({ version }));
@@ -618,6 +620,7 @@ test("preparation executes facade and package-specific release selection", () =>
     for (const [ref, selector, expectedPackage, expectedVersion] of [
       ["v1.2.3", "sqlbraid", "sqlbraid", "1.2.3"],
       ["postgres-v1.2.3", "sqlbraid", "postgres", "1.2.3"],
+      ["vite-v2.0.1", "sqlbraid", "vite", "2.0.1"],
       ["", String(release.on.workflow_dispatch?.inputs?.release_package?.default), "sqlbraid", "1.4.0"],
       ["", "postgres", "postgres", "2.3.0"],
       ["sqlbraid-v1.2.3", "sqlbraid", "", ""],
