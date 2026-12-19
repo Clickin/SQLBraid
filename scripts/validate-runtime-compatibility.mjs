@@ -98,6 +98,9 @@ async function validateRuntimeCompatibility({ root = scriptRoot } = {}) {
     fail("RUNTIME_COMPATIBILITY_SCHEMA", ajv.errorsText(validate.errors, { separator: "\n" }));
   }
 
+  const node = (await readFile(join(root, ".nvmrc"), "utf8")).trim();
+  if (node !== manifest.build.runtime.version)
+    fail("RUNTIME_COMPATIBILITY_VERSION", ".nvmrc must match build.runtime.version.");
   const packageDirectories = await readdir(join(root, "packages"), { withFileTypes: true });
   const packages = new Map();
   for (const directory of packageDirectories) {

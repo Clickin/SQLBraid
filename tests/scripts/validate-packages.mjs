@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { runtimePackages } from "./audit-runtime.mjs";
 import { validateRuntimeCompatibility } from "../../scripts/validate-runtime-compatibility.mjs";
-import ts from "typescript";
+import { API } from "typescript/sync";
+import { verifyPackageExports } from "./package-exports.mjs";
 
 const execFile = promisify(execFileCallback);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -107,6 +108,7 @@ function collectPackagePaths(value, paths = []) {
   return paths;
 }
 
+const api = new API();
 try {
   for (const name of requiredPackageNames)
     if (!packageNames.includes(name)) throw new Error(`Missing required package ${name}.`);
@@ -227,9 +229,11 @@ try {
           `${manifest.name}/${name} differs from the current build.`,
         );
       }
-      if (/\.(?:js|ts)$/u.test(name)) {
-        for (const imported of ts.preProcessFile(text, true, true).importedFiles) {
-          const specifier = imported.fileName;
+      if (/\.[cm]?[jt]s$/u.test(name)) {
+        const retained = api.createSourceFile(name, text);
+        const imports = retained.sourceFile.imports.map((node) => node.text);
+        retained.dispose();
+        for (const specifier of imports) {
           if (specifier.startsWith(".") || specifier.startsWith("node:") || builtinModules.includes(specifier))
             continue;
           if (specifier.startsWith("#") && Object.hasOwn(manifest.imports ?? {}, specifier)) continue;
@@ -380,7 +384,6 @@ try {
       }
     }
     await run("pnpm", ["exec", "publint", "run", tarball, "--strict"]);
-    await run("pnpm", ["exec", "attw", tarball, "--profile", "esm-only", "--no-emoji"]);
   }
   if (packInputDir && inputTarballs.size !== packageNames.length)
     throw new Error(
@@ -646,6 +649,7 @@ try {
   await writeFile(join(consumer, "packages/core/src/index.ts"), "export const sql = 1;\n");
   await writeFile(join(consumer, "packages/postgres/src/index.ts"), "export const sql = 2;\n");
   await run("npm", ["install", "--ignore-scripts"], consumer);
+  verifyPackageExports(consumer, Object.keys(dependencies));
   const runtimeConsumer = join(temp, "runtime-consumer");
   await mkdir(runtimeConsumer);
   const runtimeConsumerManifest = {
@@ -1303,6 +1307,7 @@ try {
     );
   }
 } finally {
+  api.close();
   await Promise.all(packedContainers.map((container) => container.stop()));
   await rm(temp, { recursive: true, force: true });
 }

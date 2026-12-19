@@ -476,7 +476,7 @@ async function main(argv: readonly string[]): Promise<void> {
       ...(sourcePaths ? { paths: sourcePaths } : {}),
     },
   };
-  const sourceContext =
+  using sourceContext =
     command === "manifest" && targetFile ? createSourceContext(source, file, checkOptions) : undefined;
   const analysisOptions = sourceContext
     ? { ...checkOptions, ...sourceContext, sourceFile: sourceContext.sourceFile, typeChecker: sourceContext.checker }

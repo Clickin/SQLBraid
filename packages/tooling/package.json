@@ -1,6 +1,6 @@
 {
   "name": "@sqlbraid/tooling",
-  "version": "1.0.4",
+  "version": "2.0.0",
   "description": "SQLBraid Node-first semantic tooling shared by the CLI and language server",
   "keywords": [
     "database",
@@ -33,10 +33,11 @@
   },
   "dependencies": {
     "@sqlbraid/codegen": "workspace:^1.0.2",
-    "@sqlbraid/compiler": "workspace:^1.1.0",
+    "@sqlbraid/compiler": "workspace:^2.0.0",
     "@sqlbraid/core": "workspace:^1.1.0",
     "@sqlbraid/metadata": "workspace:^1.0.3",
-    "typescript": "5.9.3"
+    "jsonc-parser": "3.3.1",
+    "typescript": "7.1.2"
   },
   "engines": {
     "node": ">=22.18.0"

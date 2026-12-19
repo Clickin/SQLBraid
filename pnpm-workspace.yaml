@@ -5,6 +5,7 @@ packages:
   - website
 
 allowBuilds:
+  "@swc/core": false
   "@vscode/vsce-sign": false
   better-sqlite3: true
   cpu-features: true
@@ -15,3 +16,7 @@ allowBuilds:
   protobufjs: true
   ssh2: true
   workerd: true
+
+minimumReleaseAgeExclude:
+  - rolldown-plugin-dts@0.31.3
+  - tsdown@0.23.11

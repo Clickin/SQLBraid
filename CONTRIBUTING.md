@@ -1,5 +1,8 @@
 # Contributing to SQLBraid
 
+Use Node.js 26.15.0 for builds and common tests. Run `nvm use` from the repository root to select the version in `.nvmrc`.
+This version does not change the minimum Node.js version of published packages.
+
 SQLBraid is a SQL-first toolkit. A contribution must obey these rules:
 
 - Keep user-authored SQL as opaque text.

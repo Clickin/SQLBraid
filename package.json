@@ -78,7 +78,7 @@
     "test:examples": "node tests/scripts/test-examples.mjs",
     "test:streaming": "vitest run pv15-runtime pv15-pg-mysql pv15-oracle-mssql pv15-sqlite tests/db",
     "test:routines": "vitest run pv15-contracts pv15-runtime pv15-pg-mysql pv15-oracle-mssql pv15-sqlite tests/db",
-    "test:vite": "vitest run --project unit tests/pv15-vite.test.ts",
+    "test:vite": "pnpm run build:packages && vitest run --project unit tests/pv15-vite.test.ts tests/sql-mapper.test.ts",
     "test:tanstack-start": "node tests/scripts/test-tanstack-start.mjs",
     "docs:build": "pnpm run support:validate && pnpm run docs:translations && pnpm run docs:snippets && node --test scripts/docs-history.test.mjs && pnpm --dir website build",
     "release:dry-run": "node scripts/release.mjs",
@@ -94,7 +94,6 @@
     "test:webpack": "pnpm run build && pnpm run docs:snippets && pnpm run pack:consumer && node tests/scripts/test-webpack.mjs"
   },
   "devDependencies": {
-    "@arethetypeswrong/cli": "0.18.5",
     "@sqlbraid/bun-sql": "workspace:*",
     "@sqlbraid/core": "workspace:*",
     "@sqlbraid/mariadb": "workspace:*",
@@ -111,8 +110,8 @@
     "oxfmt": "^0.68.0",
     "oxlint": "1.83.0",
     "publint": "0.3.24",
-    "tsdown": "0.23.0",
-    "typescript": "5.9.3",
+    "tsdown": "0.23.11",
+    "typescript": "7.1.2",
     "vite": "8.3.0",
     "vitest": "5.0.0"
   },

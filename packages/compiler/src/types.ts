@@ -1,4 +1,5 @@
-import type ts from "typescript";
+import type { SourceFile } from "typescript/ast";
+import type { API, Checker, Program, RawCompilerOptions } from "typescript/sync";
 import type { Dialect, QueryResultKind, TemplateIr } from "@sqlbraid/core";
 
 /** Half-open source range in the original file, preserved through diagnostics and source maps. */
@@ -54,9 +55,11 @@ export interface OverlayOptions {
   readonly tagExport?: string;
   readonly dialect?: Dialect;
   readonly limits?: { readonly maxNestingDepth?: number };
-  readonly compilerOptions?: ts.CompilerOptions;
-  readonly typeChecker?: ts.TypeChecker;
-  readonly sourceFile?: ts.SourceFile;
+  /** Caller-owned API. Dispose contexts before closing this API. */
+  readonly api?: API;
+  readonly compilerOptions?: RawCompilerOptions;
+  readonly typeChecker?: Checker;
+  readonly sourceFile?: SourceFile;
 }
 
 export interface TypeScriptCheckOptions extends OverlayOptions {}
@@ -70,20 +73,22 @@ export interface DetailedCheckResult {
 }
 
 /** Reusable TypeScript program/checker context for project-aware compiler operations. */
-export interface TypeScriptProjectContext {
+export interface TypeScriptProjectContext extends Disposable {
   readonly projectFile: string;
-  readonly compilerOptions: ts.CompilerOptions;
+  readonly compilerOptions: RawCompilerOptions;
   readonly fileNames: readonly string[];
-  readonly program: ts.Program;
-  readonly checker: ts.TypeChecker;
+  readonly api: API;
+  readonly program: Program;
+  readonly checker: Checker;
 }
 
 /** Reusable TypeScript program/checker context for one in-memory source file. */
-export interface TypeScriptSourceContext {
-  readonly compilerOptions: ts.CompilerOptions;
-  readonly program: ts.Program;
-  readonly sourceFile: ts.SourceFile;
-  readonly checker: ts.TypeChecker;
+export interface TypeScriptSourceContext extends Disposable {
+  readonly compilerOptions: RawCompilerOptions;
+  readonly api: API;
+  readonly program: Program;
+  readonly sourceFile: SourceFile;
+  readonly checker: Checker;
 }
 
 /** Original/generated range correspondence retained in SQLBraid's source-map extension. */

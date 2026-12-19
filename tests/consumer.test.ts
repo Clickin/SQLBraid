@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { test } from "vitest";
+import { verifyPackageExports } from "./scripts/package-exports.mjs";
 import type { OracleConnectionLike } from "@sqlbraid/oracle/oracledb";
 import type { TediousConnectionLike } from "@sqlbraid/mssql/tedious";
 import type { BetterSqlite3DatabaseLike } from "@sqlbraid/sqlite/better-sqlite3";
@@ -16,7 +17,7 @@ const betterSqlite3TypeConsumer: BetterSqlite3DatabaseLike | undefined = undefin
 const libsqlTypeConsumer: LibsqlClientLike | undefined = undefined;
 void [oracleTypeConsumer, mssqlTypeConsumer, betterSqlite3TypeConsumer, libsqlTypeConsumer];
 
-async function linkPackage(directory: string, name: string): Promise<void> {
+async function linkPackage(directory: string, name: string): Promise<string> {
   const packageDirectory = join(process.cwd(), "packages", name);
   const manifest = JSON.parse(await readFile(join(packageDirectory, "package.json"), "utf8"));
   const target = manifest.name.startsWith("@")
@@ -24,13 +25,16 @@ async function linkPackage(directory: string, name: string): Promise<void> {
     : join(directory, "node_modules", manifest.name);
   await mkdir(dirname(target), { recursive: true });
   await symlink(packageDirectory, target, "dir");
+  return manifest.name;
 }
 
 test("public package exports resolve in an external consumer directory", async () => {
   const directory = await mkdtemp(join(tmpdir(), "sqlbraid-consumer-"));
   await mkdir(join(directory, "node_modules", "@sqlbraid"), { recursive: true });
   const packages = await readdir(join(process.cwd(), "packages"), { withFileTypes: true });
-  for (const entry of packages) if (entry.isDirectory()) await linkPackage(directory, entry.name);
+  const names = await Promise.all(
+    packages.filter((entry) => entry.isDirectory()).map((entry) => linkPackage(directory, entry.name)),
+  );
   await writeFile(join(directory, "package.json"), '{"type":"module"}\n');
   const entry = join(directory, "index.mjs");
   await writeFile(
@@ -66,6 +70,7 @@ test("public package exports resolve in an external consumer directory", async (
     ].join("\n"),
   );
   try {
+    verifyPackageExports(directory, names);
     await run(process.execPath, [entry], { cwd: directory });
   } finally {
     await rm(directory, { recursive: true, force: true });

@@ -1,4 +1,16 @@
-import ts from "typescript";
+import { dirname, resolve } from "node:path";
+import * as ts from "typescript/ast";
+import {
+  API,
+  ModuleKind,
+  ModuleResolutionKind,
+  ScriptTarget,
+  SymbolFlags,
+  type Checker,
+  type RawCompilerOptions,
+  type ModuleResolver,
+  type Symbol,
+} from "typescript/sync";
 import { parseTemplate, postgresDialect } from "@sqlbraid/template";
 import { AUTHORING_MODULE_CATALOG, type Dialect, type QueryResultKind, type TemplateNode } from "@sqlbraid/core";
 import type {
@@ -11,8 +23,8 @@ import type {
   TypeScriptCheckOptions,
 } from "./types.js";
 
-export function range(node: ts.Node, sourceFile: ts.SourceFile): SourceRange {
-  return { start: node.getStart(sourceFile), end: node.getEnd() };
+function range(node: ts.Node): SourceRange {
+  return { start: node.getStart(), end: node.end };
 }
 
 function createTemplateStrings(values: readonly string[], rawValues: readonly string[] = values): TemplateStringsArray {
@@ -24,57 +36,13 @@ function createTemplateStrings(values: readonly string[], rawValues: readonly st
   return Object.freeze(strings) as unknown as TemplateStringsArray;
 }
 
-export function scriptKindForFileName(fileName: string): ts.ScriptKind {
-  const lower = fileName.toLowerCase();
-  if (lower.endsWith(".tsx")) return ts.ScriptKind.TSX;
-  if (lower.endsWith(".jsx")) return ts.ScriptKind.JSX;
-  if (lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) return ts.ScriptKind.JS;
-  if (lower.endsWith(".json")) return ts.ScriptKind.JSON;
-  return ts.ScriptKind.TS;
-}
-
-export function sourceFileScriptKind(sourceFile: ts.SourceFile): ts.ScriptKind {
-  return (
-    (sourceFile as ts.SourceFile & { readonly scriptKind?: ts.ScriptKind }).scriptKind ??
-    scriptKindForFileName(sourceFile.fileName)
-  );
-}
-
-export function impliedNodeFormatForFileName(
-  fileName: string,
-  compilerOptions: ts.CompilerOptions,
-): ts.ModuleKind.ESNext | ts.ModuleKind.CommonJS | undefined {
-  if (compilerOptions.module !== ts.ModuleKind.Node16 && compilerOptions.module !== ts.ModuleKind.NodeNext)
-    return undefined;
-  const lower = fileName.toLowerCase();
-  if (lower.endsWith(".mts") || lower.endsWith(".mjs")) return ts.ModuleKind.ESNext;
-  if (lower.endsWith(".cts") || lower.endsWith(".cjs")) return ts.ModuleKind.CommonJS;
-  return undefined;
-}
-
-export function sourceFileFor(sourceText: string, fileName: string, options: OverlayOptions): ts.SourceFile {
-  const original =
-    options.sourceFile && ts.sys.resolvePath(options.sourceFile.fileName) === ts.sys.resolvePath(fileName)
-      ? options.sourceFile
-      : undefined;
-  if (original?.text === sourceText) return original;
-  const languageVersion = original?.languageVersion ?? options.compilerOptions?.target ?? ts.ScriptTarget.Latest;
-  const sourceFile = ts.createSourceFile(
-    fileName,
-    sourceText,
-    languageVersion,
-    true,
-    original ? sourceFileScriptKind(original) : scriptKindForFileName(fileName),
-  );
-  if (original?.impliedNodeFormat !== undefined) sourceFile.impliedNodeFormat = original.impliedNodeFormat;
-  else {
-    const impliedNodeFormat = impliedNodeFormatForFileName(
-      fileName,
-      options.compilerOptions ?? defaultCompilerOptions(),
-    );
-    if (impliedNodeFormat !== undefined) sourceFile.impliedNodeFormat = impliedNodeFormat;
-  }
-  return sourceFile;
+export function sourceContextFor(sourceText: string, fileName: string, options: OverlayOptions) {
+  const file = options.sourceFile;
+  if (file?.text === sourceText && resolve(file.fileName) === resolve(fileName))
+    return { sourceFile: file, typeChecker: options.typeChecker };
+  using api = options.api ? undefined : new API();
+  using retained = (options.api ?? api!).createSourceFile(fileName, sourceText);
+  return { sourceFile: retained.sourceFile, typeChecker: undefined };
 }
 
 function configuredModules(options: OverlayOptions): readonly string[] {
@@ -86,11 +54,11 @@ function configuredModules(options: OverlayOptions): readonly string[] {
   );
 }
 
-export function defaultCompilerOptions(): ts.CompilerOptions {
+export function defaultCompilerOptions(): RawCompilerOptions {
   return {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.NodeNext,
-    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    target: ScriptTarget.ES2022,
+    module: ModuleKind.NodeNext,
+    moduleResolution: ModuleResolutionKind.NodeNext,
     strict: true,
     noEmit: true,
     skipLibCheck: true,
@@ -163,7 +131,7 @@ interface LexicalScope {
 
 function bind(name: ts.BindingName, scope: LexicalScope): void {
   if (ts.isIdentifier(name)) scope.bindings.set(name.text, name);
-  else for (const element of name.elements) if (ts.isBindingElement(element)) bind(element.name, scope);
+  else for (const element of name.elements) if (ts.isBindingElement(element) && element.name) bind(element.name, scope);
 }
 
 function lexicalBindingOwner(sourceFile: ts.SourceFile): (identifier: ts.Identifier) => ts.Identifier | undefined {
@@ -179,8 +147,8 @@ function lexicalBindingOwner(sourceFile: ts.SourceFile): (identifier: ts.Identif
       scopes.set(node, parameters);
       if (ts.isFunctionExpression(node) && node.name) bind(node.name, parameters);
       // Defaults see parameters and the enclosing scope, never declarations in the body.
-      ts.forEachChild(node, (child) => {
-        const owner = ts.isParameter(child) || ("body" in node && child === node.body) ? parameters : scope;
+      node.forEachChild((child) => {
+        const owner = ts.isParameterDeclaration(child) || ("body" in node && child === node.body) ? parameters : scope;
         scopes.set(child, owner);
         visit(child, owner);
       });
@@ -193,7 +161,7 @@ function lexicalBindingOwner(sourceFile: ts.SourceFile): (identifier: ts.Identif
       ts.isForStatement(node) ||
       ts.isForOfStatement(node) ||
       ts.isForInStatement(node) ||
-      ts.isClassLike(node) ||
+      ts.isClassLikeDeclaration(node) ||
       ts.isModuleDeclaration(node) ||
       ts.isModuleBlock(node)
     ) {
@@ -205,19 +173,20 @@ function lexicalBindingOwner(sourceFile: ts.SourceFile): (identifier: ts.Identif
           (ts.isBlock(node) && (ts.isFunctionLike(node.parent) || ts.isClassStaticBlockDeclaration(node.parent))),
       };
       scopes.set(node, scope);
-      if (ts.isClassLike(node) && node.name) bind(node.name, scope);
+      if (ts.isClassLikeDeclaration(node) && node.name) bind(node.name, scope);
     }
     if (ts.isVariableDeclaration(node)) {
       let owner = scope;
       if (ts.isVariableDeclarationList(node.parent) && !(node.parent.flags & ts.NodeFlags.BlockScoped))
         while (!owner.variableScope && owner.parent) owner = owner.parent;
       bind(node.name, owner);
-    } else if (ts.isParameter(node)) bind(node.name, scope);
-    else if (ts.isImportClause(node) && !node.isTypeOnly && node.name) bind(node.name, scope);
-    else if (ts.isNamespaceImport(node) && !node.parent.isTypeOnly) bind(node.name, scope);
-    else if (ts.isImportSpecifier(node) && !node.isTypeOnly && !node.parent.parent.isTypeOnly) bind(node.name, scope);
+    } else if (ts.isParameterDeclaration(node)) bind(node.name, scope);
+    else if (ts.isImportClause(node) && node.phaseModifier !== ts.SyntaxKind.TypeKeyword && node.name)
+      bind(node.name, scope);
+    else if (ts.isNamespaceImport(node) && !ts.isTypeOnlyImportDeclaration(node)) bind(node.name, scope);
+    else if (ts.isImportSpecifier(node) && !ts.isTypeOnlyImportDeclaration(node)) bind(node.name, scope);
     else if (ts.isImportEqualsDeclaration(node) && !node.isTypeOnly) bind(node.name, scope);
-    ts.forEachChild(node, (child) => visit(child, scope));
+    node.forEachChild((child) => visit(child, scope));
   }
   visit(sourceFile, root);
   return (identifier) => {
@@ -257,7 +226,7 @@ function importBindings(sourceFile: ts.SourceFile, options: OverlayOptions): Imp
     )
       continue;
     const clause = statement.importClause;
-    if (!clause || clause.isTypeOnly) continue;
+    if (!clause || clause.phaseModifier === ts.SyntaxKind.TypeKeyword) continue;
     const moduleSpecifier = statement.moduleSpecifier.text;
     if (clause.name && tagExport === "default") defaults.set(clause.name.text, { name: clause.name, moduleSpecifier });
     const bindings = clause.namedBindings;
@@ -330,31 +299,20 @@ function tagOwner(expression: ts.Expression): ts.Expression {
   return expression;
 }
 
-function resolvedModulePath(
-  moduleSpecifier: string,
-  sourceFile: ts.SourceFile,
-  options: OverlayOptions,
-): string | undefined {
-  return ts.resolveModuleName(
-    moduleSpecifier,
-    sourceFile.fileName,
-    options.compilerOptions ?? defaultCompilerOptions(),
-    ts.sys,
-  ).resolvedModule?.resolvedFileName;
-}
+type ResolveModule = (specifier: string) => string | undefined;
 
 function checkerTagModule(
   expression: ts.Expression,
-  sourceFile: ts.SourceFile,
+  resolveModule: ResolveModule,
   options: OverlayOptions,
-  checker: ts.TypeChecker,
+  checker: Checker,
   bindings: ImportBindings,
 ): string | undefined {
   const modules = configuredModules(options);
   const tagExport = options.tagExport ?? "sql";
-  const visited = new Set<ts.Symbol>();
-  function unalias(symbol: ts.Symbol): ts.Symbol {
-    return symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+  const visited = new Set<Symbol>();
+  function unalias(symbol: Symbol): Symbol {
+    return symbol.flags & SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
   }
   function exportedTag(moduleSpecifier: ts.Expression, name: string): string | undefined {
     if (!ts.isStringLiteral(moduleSpecifier)) return undefined;
@@ -363,22 +321,25 @@ function checkerTagModule(
     const exported = moduleSymbol && checker.getExportsOfModule(moduleSymbol).find((symbol) => symbol.name === name);
     return exported && symbolTag(exported);
   }
-  function symbolTag(symbol: ts.Symbol): string | undefined {
+  function symbolTag(symbol: Symbol): string | undefined {
     if (visited.has(symbol)) return undefined;
     visited.add(symbol);
-    for (const declaration of symbol.declarations ?? []) {
+    for (const handle of symbol.declarations) {
+      const declaration = handle.resolve();
+      if (!declaration) continue;
       if (ts.isImportSpecifier(declaration)) {
         const clause = declaration.parent.parent;
-        if (declaration.isTypeOnly || clause.isTypeOnly) return undefined;
+        if (ts.isTypeOnlyImportDeclaration(declaration) || !ts.isImportDeclaration(clause.parent)) return undefined;
         return exportedTag(clause.parent.moduleSpecifier, (declaration.propertyName ?? declaration.name).text);
       }
       if (ts.isImportClause(declaration)) {
-        if (declaration.isTypeOnly) return undefined;
+        if (ts.isTypeOnlyImportDeclaration(declaration) || !ts.isImportDeclaration(declaration.parent))
+          return undefined;
         return exportedTag(declaration.parent.moduleSpecifier, "default");
       }
       if (ts.isExportSpecifier(declaration)) {
         const owner = declaration.parent.parent;
-        if (declaration.isTypeOnly || owner.isTypeOnly) return undefined;
+        if (!ts.isExportDeclaration(owner) || declaration.isTypeOnly || owner.isTypeOnly) return undefined;
         if (owner.moduleSpecifier)
           return exportedTag(owner.moduleSpecifier, (declaration.propertyName ?? declaration.name).text);
         const local = checker.getExportSpecifierLocalTargetSymbol(declaration);
@@ -388,11 +349,11 @@ function checkerTagModule(
     const target = unalias(symbol);
     if (target !== symbol) return symbolTag(target);
     for (const moduleSpecifier of modules) {
-      const resolved = resolvedModulePath(moduleSpecifier, sourceFile, options);
+      const resolved = resolveModule(moduleSpecifier);
       if (!resolved) continue;
-      const declaration = symbol.declarations?.find(
-        (entry) => ts.sys.resolvePath(entry.getSourceFile().fileName) === ts.sys.resolvePath(resolved),
-      );
+      const declaration = symbol.declarations
+        .map((handle) => handle.resolve())
+        .find((entry) => entry && resolve(entry.getSourceFile().fileName) === resolve(resolved));
       if (!declaration) continue;
       const moduleSymbol = checker.getSymbolAtLocation(declaration.getSourceFile());
       const exported =
@@ -413,8 +374,15 @@ function checkerTagModule(
     const binding = bindings.owner(owner.expression);
     if (!binding || !ts.isNamespaceImport(binding.parent)) return undefined;
     const namespace = binding && checker.getSymbolAtLocation(binding);
-    for (const declaration of namespace?.declarations ?? []) {
-      if (!ts.isNamespaceImport(declaration) || declaration.parent.isTypeOnly) continue;
+    for (const handle of namespace?.declarations ?? []) {
+      const declaration = handle.resolve();
+      if (!declaration) continue;
+      if (
+        !ts.isNamespaceImport(declaration) ||
+        ts.isTypeOnlyImportDeclaration(declaration) ||
+        !ts.isImportDeclaration(declaration.parent.parent)
+      )
+        continue;
       return exportedTag(declaration.parent.parent.moduleSpecifier, owner.name.text);
     }
   }
@@ -425,7 +393,7 @@ function tagIdentity(
   expression: ts.Expression,
   bindings: ImportBindings,
   tagExport: string,
-  sourceFile: ts.SourceFile,
+  resolveModule: ResolveModule,
   options: OverlayOptions,
 ): { readonly name?: string; readonly moduleSpecifier?: string; readonly declaredResultKind: QueryResultKind } {
   const tag = tagExpression(expression);
@@ -433,10 +401,10 @@ function tagIdentity(
   const checkedModule =
     importedTagModule(tag, bindings, tagExport) ??
     (options.typeChecker
-      ? checkerTagModule(expression, sourceFile, options, options.typeChecker, bindings)
+      ? checkerTagModule(expression, resolveModule, options, options.typeChecker, bindings)
       : undefined);
   return {
-    ...(checkedModule ? { name: expression.getText(sourceFile), moduleSpecifier: checkedModule } : {}),
+    ...(checkedModule ? { name: expression.getText(), moduleSpecifier: checkedModule } : {}),
     declaredResultKind: kind ?? "unknown",
   };
 }
@@ -455,29 +423,29 @@ function extractTemplate(
   if (ts.isNoSubstitutionTemplateLiteral(node)) {
     return {
       strings: [node.text],
-      rawStrings: [sourceFile.text.slice(node.getStart(sourceFile) + 1, node.end - 1)],
+      rawStrings: [sourceFile.text.slice(node.getStart() + 1, node.end - 1)],
       bindings: [],
-      templateRange: range(node, sourceFile),
+      templateRange: range(node),
     };
   }
   const strings: string[] = [node.head.text];
-  const rawStrings: string[] = [sourceFile.text.slice(node.head.getStart(sourceFile) + 1, node.head.end - 2)];
+  const rawStrings: string[] = [sourceFile.text.slice(node.head.getStart() + 1, node.head.end - 2)];
   const bindings: BindingSite[] = [];
   for (const [index, span] of node.templateSpans.entries()) {
     bindings.push({
       interpolation: bindings.length,
-      range: range(span.expression, sourceFile),
-      expression: span.expression.getText(sourceFile),
+      range: range(span.expression),
+      expression: span.expression.getText(),
     });
     strings.push(span.literal.text);
     rawStrings.push(
       sourceFile.text.slice(
-        span.literal.getStart(sourceFile) + 1,
+        span.literal.getStart() + 1,
         span.literal.end - (index === node.templateSpans.length - 1 ? 1 : 2),
       ),
     );
   }
-  return { strings, rawStrings, bindings, templateRange: range(node, sourceFile) };
+  return { strings, rawStrings, bindings, templateRange: range(node) };
 }
 
 export function hasGuard(nodes: readonly TemplateNode[]): boolean {
@@ -488,16 +456,24 @@ export function hasGuard(nodes: readonly TemplateNode[]): boolean {
 
 /** Discover supported SQLBraid tags and parse their templates without executing application expressions. */
 export function discoverQueries(sourceText: string, fileName: string, options: OverlayOptions): SourceAnalysisResult {
-  const sourceFile = sourceFileFor(sourceText, fileName, options);
+  const { sourceFile, typeChecker } = sourceContextFor(sourceText, fileName, options);
+  const tagOptions = { ...options, typeChecker };
   const bindings = importBindings(sourceFile, options);
+  let api: API | undefined;
+  let resolver: ModuleResolver | undefined;
+  function resolveModule(specifier: string) {
+    const owner = options.api ?? (api ??= new API());
+    resolver ??= owner.createModuleResolver(options.compilerOptions ?? defaultCompilerOptions());
+    return resolver.resolveModuleName(specifier, dirname(sourceFile.fileName)).resolvedModule?.resolvedFileName;
+  }
   const tagExport = options.tagExport ?? "sql";
   const queries: DiscoveredQuery[] = [];
   const diagnostics: CompileDiagnostic[] = [];
   function visit(node: ts.Node): void {
     if (ts.isTaggedTemplateExpression(node)) {
-      const identity = tagIdentity(node.tag, bindings, tagExport, sourceFile, options);
+      const identity = tagIdentity(node.tag, bindings, tagExport, resolveModule, tagOptions);
       const declaredRowType =
-        identity.declaredResultKind === "unknown" ? undefined : node.typeArguments?.[0]?.getText(sourceFile);
+        identity.declaredResultKind === "unknown" ? undefined : node.typeArguments?.[0]?.getText();
       if (identity.name && identity.moduleSpecifier) {
         const extracted = extractTemplate(node.template, sourceFile);
         const schemaCall = mappedRowsCall(node.tag);
@@ -506,7 +482,7 @@ export function discoverQueries(sourceText: string, fileName: string, options: O
           const query: DiscoveredQuery = {
             tagName: identity.name,
             moduleSpecifier: identity.moduleSpecifier,
-            range: range(node, sourceFile),
+            range: range(node),
             templateRange: extracted.templateRange,
             strings: extracted.strings,
             rawStrings: extracted.rawStrings,
@@ -519,8 +495,8 @@ export function discoverQueries(sourceText: string, fileName: string, options: O
             mappedRow: identity.declaredResultKind === "rows" && resultSchema !== undefined,
             ...(resultSchema
               ? {
-                  resultSchemaExpression: resultSchema.getText(sourceFile),
-                  resultSchemaRange: range(resultSchema, sourceFile),
+                  resultSchemaExpression: resultSchema.getText(),
+                  resultSchemaRange: range(resultSchema),
                 }
               : {}),
             ...(declaredRowType ? { declaredRowType } : {}),
@@ -533,17 +509,22 @@ export function discoverQueries(sourceText: string, fileName: string, options: O
             code,
             message: error instanceof Error ? error.message : String(error),
             severity: "error",
-            range: range(node.template, sourceFile),
+            range: range(node.template),
           });
         }
       }
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   }
-  visit(sourceFile);
-  return { queries, diagnostics };
+  try {
+    visit(sourceFile);
+    return { queries, diagnostics };
+  } finally {
+    resolver?.dispose();
+    api?.close();
+  }
 }
 
-export function compilerOptionsFor(options: TypeScriptCheckOptions): ts.CompilerOptions {
+export function compilerOptionsFor(options: TypeScriptCheckOptions): RawCompilerOptions {
   return { ...defaultCompilerOptions(), ...options.compilerOptions };
 }

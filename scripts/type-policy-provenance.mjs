@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import ts from "typescript";
+import * as ts from "typescript/sync";
 
 const scriptRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const FIRST_PARTY_PACKAGES = ["postgres", "mysql", "mariadb", "sqlite", "oracle", "mssql", "bun-sql"];
@@ -193,7 +193,7 @@ function collectExport(value, metadata, records, seen = new WeakSet()) {
   }
 }
 
-async function loadSourceModule(packageName, root) {
+async function loadSourceModule(packageName, root, api) {
   const sourcePath = join(root, "packages", packageName, "src", "type-policy.ts");
   const source = await readFile(sourcePath, "utf8");
   const temp = await mkdtemp(join(root, ".sqlbraid-policy-source-"));
@@ -206,12 +206,15 @@ async function loadSourceModule(packageName, root) {
         const filePath = join(coreSourceDir, file);
         const sourceText = await readFile(filePath, "utf8");
         const outputPath = join(temp, file.replace(/\.ts$/u, ".js"));
-        await writeFile(outputPath, ts.transpileModule(sourceText, { compilerOptions, fileName: filePath }).outputText);
+        await writeFile(
+          outputPath,
+          api.transpileModule(sourceText, { compilerOptions, fileName: filePath }).outputText,
+        );
       }),
     );
     const coreOut = join(temp, "index.js");
     const policyOut = join(temp, `${packageName}.mjs`);
-    let policyJavaScript = ts.transpileModule(source, { compilerOptions, fileName: sourcePath }).outputText;
+    let policyJavaScript = api.transpileModule(source, { compilerOptions, fileName: sourcePath }).outputText;
     policyJavaScript = policyJavaScript
       .replaceAll('"@sqlbraid/core"', JSON.stringify(pathToFileURL(coreOut).href))
       .replaceAll("'@sqlbraid/core'", JSON.stringify(pathToFileURL(coreOut).href));
@@ -226,32 +229,37 @@ async function loadSourceModule(packageName, root) {
 /** Load first-party policy/profile sources, never package dist artifacts. */
 export async function loadFirstPartyPolicies({ root = scriptRoot, packages = FIRST_PARTY_PACKAGES } = {}) {
   const records = [];
-  for (const packageName of packages) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- Bound transpilation, module loading, and temporary-tree cleanup to one package at a time.
-    const { module, sourcePath } = await loadSourceModule(packageName, root);
-    for (const [exportName, value] of Object.entries(module)) {
-      if (typeof value === "function" && /typePolicyFor(?:Profile|[A-Z].*Profile)$/u.test(exportName)) {
-        for (const json of PROFILE_VALUES)
-          for (const temporal of PROFILE_VALUES) {
-            let selected;
-            try {
-              selected = value({ json, temporal });
-            } catch (error) {
-              failure(
-                "TYPE_POLICY_PROFILE",
-                `${packageName}/${exportName}(${json},${temporal}) failed: ${error.message}`,
+  const api = new ts.API();
+  try {
+    for (const packageName of packages) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- Bound transpilation, module loading, and temporary-tree cleanup to one package at a time.
+      const { module, sourcePath } = await loadSourceModule(packageName, root, api);
+      for (const [exportName, value] of Object.entries(module)) {
+        if (typeof value === "function" && /typePolicyFor(?:Profile|[A-Z].*Profile)$/u.test(exportName)) {
+          for (const json of PROFILE_VALUES)
+            for (const temporal of PROFILE_VALUES) {
+              let selected;
+              try {
+                selected = value({ json, temporal });
+              } catch (error) {
+                failure(
+                  "TYPE_POLICY_PROFILE",
+                  `${packageName}/${exportName}(${json},${temporal}) failed: ${error.message}`,
+                );
+              }
+              collectExport(
+                selected,
+                { packageName, exportName: `${exportName}(${json},${temporal})`, sourcePath, profileId: selected?.id },
+                records,
               );
             }
-            collectExport(
-              selected,
-              { packageName, exportName: `${exportName}(${json},${temporal})`, sourcePath, profileId: selected?.id },
-              records,
-            );
-          }
-      } else {
-        collectExport(value, { packageName, exportName, sourcePath }, records);
+        } else {
+          collectExport(value, { packageName, exportName, sourcePath }, records);
+        }
       }
     }
+  } finally {
+    api.close();
   }
   const byId = new Map();
   for (const record of records) {

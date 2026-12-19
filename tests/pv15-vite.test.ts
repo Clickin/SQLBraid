@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
-import ts from "typescript";
+import * as ts from "typescript/sync";
+import * as ast from "typescript/ast";
 import { test } from "vitest";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { parameterizedSql, type RenderedStatement } from "@sqlbraid/core";
@@ -60,7 +61,8 @@ export { evaluations };`;
     assert.equal(result.diagnostics.length, 0);
     const library: unknown = custom ? { query: template.sql } : await import(moduleSpecifier);
     const output: { query?: { render(): RenderedStatement }; evaluations?: number } = {};
-    const javascript = ts.transpileModule(result.code, {
+    using api = new ts.API();
+    const javascript = api.transpileModule(result.code, {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText;
     new Function("require", "exports", javascript)((name: string) => {
@@ -92,7 +94,8 @@ export { evaluations, schema };`;
       evaluations?: number;
       schema?: unknown;
     } = {};
-    const javascript = ts.transpileModule(result.code, {
+    using api = new ts.API();
+    const javascript = api.transpileModule(result.code, {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText;
     new Function("require", "exports", javascript)((name: string) => {
@@ -117,7 +120,8 @@ test("runtime lowering emits executable JavaScript for JS and preserves TS/JSX s
   function assertParses(fileName: string, code: string) {
     const path = join(directory, fileName);
     writeFileSync(path, code);
-    const program = ts.createProgram([path], { allowJs: true, jsx: ts.JsxEmit.Preserve, noEmit: true });
+    using api = new ts.API();
+    const program = api.createProgram([path], { allowJs: true, jsx: ts.JsxEmit.Preserve, noEmit: true });
     assert.deepEqual(program.getSyntacticDiagnostics(), []);
   }
   try {
@@ -208,15 +212,16 @@ test("lowers guarded templates without transpiling TypeScript or TSX", () => {
   assert.equal(result.diagnostics.length, 0);
   assert.ok(result.map);
   const map = new TraceMap(result.map as SourceMap);
-  const parsed = ts.createSourceFile("component.tsx", result.code, ts.ScriptTarget.Latest, true);
+  using api = new ts.API();
+  const parsed = api.createSourceFile("component.tsx", result.code).sourceFile;
   const generatedPrefix = parsed.statements.find(
     (statement) =>
-      ts.isImportDeclaration(statement) &&
-      ts.isStringLiteral(statement.moduleSpecifier) &&
+      ast.isImportDeclaration(statement) &&
+      ast.isStringLiteral(statement.moduleSpecifier) &&
       statement.moduleSpecifier.text === "@sqlbraid/template",
   );
   assert.ok(generatedPrefix);
-  const prefixStart = generatedPrefix.getStart(parsed);
+  const prefixStart = generatedPrefix.getStart();
   const prefixLine = result.code.indexOf("\n", prefixStart) + 1;
   assert.ok(prefixLine > prefixStart);
   const prefixPosition = originalPositionFor(map, lineAndColumn(result.code, prefixLine));
@@ -256,14 +261,15 @@ test("maps multiple lowered queries and Unicode locations back to original sourc
   const result = transformSource(source, "unicode.ts");
   assert.ok(result.map);
   const map = new TraceMap(result.map as SourceMap);
-  const parsed = ts.createSourceFile("unicode.ts", result.code, ts.ScriptTarget.Latest, true);
+  using api = new ts.API();
+  const parsed = api.createSourceFile("unicode.ts", result.code).sourceFile;
   const generatedQueries = parsed.statements
-    .filter(ts.isVariableStatement)
+    .filter(ast.isVariableStatement)
     .flatMap((statement) => statement.declarationList.declarations)
-    .filter((declaration) => ts.isIdentifier(declaration.name) && ["first", "second"].includes(declaration.name.text))
+    .filter((declaration) => ast.isIdentifier(declaration.name) && ["first", "second"].includes(declaration.name.text))
     .map((declaration) => {
       assert.ok(declaration.initializer);
-      return declaration.initializer.getStart(parsed);
+      return declaration.initializer.getStart();
     });
   assert.equal(generatedQueries.length, 2);
   const expectedQueries = [...source.matchAll(/sql`/g)].map((match) => match.index ?? 0);
@@ -310,13 +316,14 @@ test("Vite forwards transform maps for downstream composition", async () => {
   const result = transformed as { readonly code: string; readonly map: SourceMap | null };
   assert.ok(result.map);
   const map = new TraceMap(result.map);
-  const parsed = ts.createSourceFile("query.ts", result.code, ts.ScriptTarget.Latest, true);
+  using api = new ts.API();
+  const parsed = api.createSourceFile("query.ts", result.code).sourceFile;
   const generatedQuery =
     parsed.statements
-      .filter(ts.isVariableStatement)
+      .filter(ast.isVariableStatement)
       .flatMap((statement) => statement.declarationList.declarations)
-      .find((declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === "query")
-      ?.initializer?.getStart(parsed) ?? -1;
+      .find((declaration) => ast.isIdentifier(declaration.name) && declaration.name.text === "query")
+      ?.initializer?.getStart() ?? -1;
   assert.ok(generatedQuery >= 0);
   const mappedQuery = originalPositionFor(map, lineAndColumn(result.code, generatedQuery));
   const expectedQuery = lineAndColumn(source, source.indexOf("sql`"));

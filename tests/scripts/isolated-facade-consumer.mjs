@@ -25,7 +25,7 @@ const dependencies = {
 const devDependencies = {
   "@sqlbraid/compiler": tarballs.get("@sqlbraid/compiler"),
   "@sqlbraid/vite": tarballs.get("@sqlbraid/vite"),
-  typescript: "5.9.3",
+  typescript: "7.1.2",
   vite: "8.3.0",
 };
 const overrides = Object.fromEntries(
@@ -46,10 +46,24 @@ writeFileSync(
     .join("\n")}\n`,
 );
 writeFileSync(join(consumer, ".npmrc"), "node-linker=isolated\nshamefully-hoist=false\npublic-hoist-pattern[]=\n");
+writeFileSync(join(consumer, "users.sql"), "SELECT id FROM users WHERE team_id = ${team: number}");
+writeFileSync(
+  join(consumer, "tsconfig.json"),
+  JSON.stringify({
+    compilerOptions: { target: "ES2022", module: "NodeNext", moduleResolution: "NodeNext", strict: true },
+    contentMappers: [{ package: "@sqlbraid/vite" }],
+    files: ["src.ts"],
+  }),
+);
 writeFileSync(
   join(consumer, "src.ts"),
   [
     'import { sql } from "@sqlbraid/sqlite";',
+    'import users, { type Params } from "./users.sql";',
+    "const params: Params = { team: 7 };",
+    "export const imported = users<{ id: string }>(params).render();",
+    "// @ts-expect-error The SQL annotation requires a number.",
+    'const invalid: Params = { team: "7" };',
     "let calls = 0;",
     "export const query = sql.rows<{ value: number }>`SELECT [Bob's] WHERE id = ${1} /*@braid if ${(calls += 1, true)}*/ AND active = 1 /*@braid end*/`;",
     'export const schema = { "~standard": { version: 1 as const, vendor: "isolated-consumer", validate(value: unknown) { return { value: { value: String((value as { readonly value: number }).value) } }; } } };',
@@ -65,30 +79,14 @@ writeFileSync(
 );
 writeFileSync(
   join(consumer, "vite.config.mjs"),
-  `import { defineConfig } from "vite";\nimport sqlbraid from "@sqlbraid/vite";\nexport default defineConfig({ plugins: [sqlbraid()], build: { lib: { entry: "src.ts", formats: ["es"], fileName: "bundle" }, sourcemap: true } });\n`,
+  `import { defineConfig } from "vite";\nimport sqlbraid from "@sqlbraid/vite";\nexport default defineConfig({ plugins: [sqlbraid({ sqlFiles: true })], build: { lib: { entry: "src.ts", formats: ["es"], fileName: "bundle" }, sourcemap: true } });\n`,
 );
 execFileSync("pnpm", ["install", "--ignore-scripts", "--no-frozen-lockfile"], { cwd: consumer, stdio: "inherit" });
 const resolutionProbe =
   "await import('sqlbraid'); await import('sqlbraid/compiled'); await import('@sqlbraid/template');";
 execFileSync(process.execPath, ["--input-type=module", "-e", resolutionProbe], { cwd: consumer, stdio: "inherit" });
 execFileSync("pnpm", ["exec", "vite", "build"], { cwd: consumer, stdio: "inherit" });
-execFileSync(
-  "pnpm",
-  [
-    "exec",
-    "tsc",
-    "--noEmit",
-    "--target",
-    "ES2022",
-    "--module",
-    "NodeNext",
-    "--moduleResolution",
-    "NodeNext",
-    "--strict",
-    "src.ts",
-  ],
-  { cwd: consumer, stdio: "inherit" },
-);
+execFileSync("pnpm", ["exec", "tsc", "--noEmit", "--runExternalCode"], { cwd: consumer, stdio: "inherit" });
 const asset = readdirSync(join(consumer, "dist")).find((file) => file.endsWith(".js"));
 if (!asset) throw new Error("Vite emitted no JavaScript asset.");
 const built = readFileSync(join(consumer, "dist", asset), "utf8");
@@ -103,6 +101,10 @@ const result = await import(`file://${join(consumer, "dist", asset)}`);
 assert.deepEqual(
   result.rendered.parameters.map(({ value }) => value),
   [1],
+);
+assert.deepEqual(
+  result.imported.parameters.map(({ value }) => value),
+  [7],
 );
 assert.equal(result.callsAfterRender, 1, "active branch was not evaluated exactly once");
 assert.equal(result.mappedSchemaIdentity, true, "result schema identity was not preserved");

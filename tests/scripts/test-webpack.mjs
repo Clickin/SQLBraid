@@ -35,7 +35,8 @@ if (!process.env.SQLBRAID_WEBPACK_CONSUMER) {
     "webpack",
     "@rspack/core",
     "next",
-    "ts-loader",
+    "swc-loader",
+    "@swc/core",
     "typescript",
     "react",
     "react-dom",
@@ -85,11 +86,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { checkSource } from '@sqlbraid/compiler';
-import ts from 'typescript';
+import * as ts from 'typescript/sync';
 for (const file of ['query.ts', 'entry.tsx', 'app/client.tsx', 'app/server.ts', 'app/page.tsx', 'app/layout.tsx']) {
   assert.deepEqual(checkSource(readFileSync(file, 'utf8'), resolve(file), { compilerOptions: {
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
-    jsx: ts.JsxEmit.ReactJSX, strict: true, skipLibCheck: true, esModuleInterop: true,
+    jsx: ts.JsxEmit.ReactJSX, strict: true, skipLibCheck: true, esModuleInterop: true, types: ['node', 'next'],
   } }), [], 'compiler type check: ' + file);
 }
 `,
@@ -127,7 +128,17 @@ for (const engine of ["webpack", "rspack"].filter((name) => !modes.length || mod
           test: /\.tsx?$/,
           exclude: /node_modules/,
           use: [
-            { loader: require.resolve("ts-loader"), options: { transpileOnly: true } },
+            {
+              loader: require.resolve("swc-loader"),
+              options: {
+                sourceMaps: true,
+                jsc: {
+                  target: "es2022",
+                  parser: { syntax: "typescript", tsx: true },
+                  transform: { react: { runtime: "automatic" } },
+                },
+              },
+            },
             require.resolve("@sqlbraid/webpack"),
           ],
         },

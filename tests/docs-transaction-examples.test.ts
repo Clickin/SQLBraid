@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "vitest";
-import ts from "typescript";
+import * as ts from "typescript/sync";
 import { createStatementBindingDescription } from "@sqlbraid/core";
 import type { QueryExecutor, StatementBindingAdapter } from "@sqlbraid/core";
 import { createDatabase } from "@sqlbraid/runtime";
@@ -65,7 +65,8 @@ async function runExample(code: string) {
     async rollback() {},
   };
   const db = createDatabase(executor);
-  const javascript = ts.transpileModule(code, {
+  using api = new ts.API();
+  const javascript = api.transpileModule(code, {
     compilerOptions: { target: ts.ScriptTarget.ES2024, module: ts.ModuleKind.ESNext },
   }).outputText;
   const execute = new Function("db", "sql", "accountId", "signal", `return (async () => {${javascript}\n})();`) as (

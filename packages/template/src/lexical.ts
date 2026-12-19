@@ -271,6 +271,11 @@ function directiveStart(units: readonly Unit[], index: number): boolean {
   return startsWith(units, index, "/*@braid") && !isWordCharacter(charAt(units, index + 8));
 }
 
+// Template offsets count each interpolation as one unit.
+export function templateError({ start, end }: { start: number; end: number }, code: string, message: string) {
+  return Object.assign(new SqlRenderError(code, message), { start, end });
+}
+
 function scanDirective(units: readonly Unit[], start: number): DirectiveToken {
   const body: string[] = [];
   const holes: number[] = [];
@@ -286,13 +291,13 @@ function scanDirective(units: readonly Unit[], start: number): DirectiveToken {
     if (startsWith(units, cursor, "*/")) {
       const text = body.join("").trim();
       const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(text);
-      if (!match) throw new SqlRenderError("BRAID_DIRECTIVE", "Empty @braid directive.");
+      if (!match) throw templateError({ start, end: cursor + 2 }, "BRAID_DIRECTIVE", "Empty @braid directive.");
       return { kind: "directive", start, end: cursor + 2, name: match[1], text: match[2] ?? "", holes };
     }
     body.push(unit.value);
     cursor += 1;
   }
-  throw new SqlRenderError("BRAID_DIRECTIVE_UNTERMINATED", "Unterminated /*@braid directive.");
+  throw templateError({ start, end: units.length }, "BRAID_DIRECTIVE_UNTERMINATED", "Unterminated /*@braid directive.");
 }
 
 function lineCommentStart(units: readonly Unit[], index: number, profile: DialectLexicalProfile): string | undefined {
@@ -324,7 +329,11 @@ export function scanNext(units: readonly Unit[], start: number, profile: Dialect
     const unit = units[cursor];
     if (unit.kind === "hole") {
       if (state !== "code")
-        throw new SqlRenderError("BRAID_HOLE_CONTEXT", "Interpolation inside a SQL literal or comment is unsupported.");
+        throw templateError(
+          { start: cursor, end: cursor + 1 },
+          "BRAID_HOLE_CONTEXT",
+          "Interpolation inside a SQL literal or comment is unsupported.",
+        );
       if (cursor > textStart) return { kind: "text", start: textStart, end: cursor };
       return { kind: "hole", start: cursor, end: cursor + 1, interpolation: unit.interpolation };
     }
@@ -353,7 +362,8 @@ export function scanNext(units: readonly Unit[], start: number, profile: Dialect
     if (state === "single" || state === "double" || state === "backtick") {
       if (current === "\\" && (profile.backslashEscapes !== false || (state === "single" && escapeString))) {
         if (units[cursor + 1]?.kind === "hole")
-          throw new SqlRenderError(
+          throw templateError(
+            { start: cursor + 1, end: cursor + 2 },
             "BRAID_HOLE_CONTEXT",
             "Interpolation inside a SQL literal or comment is unsupported.",
           );

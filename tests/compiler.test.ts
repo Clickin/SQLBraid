@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
-import ts from "typescript";
+import * as ts from "typescript/sync";
 import { test } from "vitest";
 import {
   checkProject,
@@ -152,11 +152,12 @@ test("tag ownership matrix preserves lexical bindings with and without a checker
       writeFileSync(fileName, source);
       return { form, owned, fileName, source, tagExport };
     });
-    const program = ts.createProgram(
+    using api = new ts.API();
+    const program = api.createProgram(
       fixtures.map(({ fileName }) => fileName),
       { noLib: true, noResolve: true },
     );
-    const typeChecker = program.getTypeChecker();
+    const typeChecker = program.getProject().checker;
     for (const fixture of fixtures) {
       for (const checked of [false, true]) {
         const options = {
@@ -200,7 +201,8 @@ test("foreign tags retain eager interpolation, tag invocation, and template iden
 export function run(foreignTag, observe) { let result; ${body} return result; }
 export function braid(observe) { return sql\`SELECT 1 /*@braid if \${false}*/ WHERE id = \${observe('inactive', 1)} /*@braid end*/\`; }`;
     const transformed = transformSource(source, "foreign-tag.ts");
-    const javascript = ts.transpileModule(transformed.code, {
+    using api = new ts.API();
+    const javascript = api.transpileModule(transformed.code, {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText;
     const output: {
@@ -290,11 +292,12 @@ test("checker tag ownership follows the actual export, not sibling reexports or 
       `function namespaceShadow({ bridge }: any) { ${probe("bridge.braid")}; }`,
     ].join("\n");
     writeFileSync(fileName, source);
-    const program = ts.createProgram([fileName], { noLib: true });
+    using api = new ts.API();
+    const program = api.createProgram([fileName], { noLib: true });
     const options = {
       moduleSpecifier: "./author",
       sourceFile: program.getSourceFile(fileName),
-      typeChecker: program.getTypeChecker(),
+      typeChecker: program.getProject().checker,
     };
     const discovered = discoverQueries(source, fileName, options);
     assert.deepEqual(discovered.diagnostics, []);
@@ -398,6 +401,15 @@ test("virtual overlay preserves source and attaches declared query contract", ()
   assert.equal(overlay.diagnostics.length, 0);
 });
 
+test("TypeScript 7 checks side-effect imports and preserves UTF-16 positions", () => {
+  const source = '/* 한글 */ import "./missing-braid.js";';
+  const result = checkSourceDetailed(source, join(tmpdir(), "sqlbraid-side-effect.ts"), {});
+  const [error] = result.nativeTypeScriptDiagnostics;
+  assert.equal(error.code, "TS2882");
+  assert.equal(error.range.start, source.indexOf('"'));
+  assert.deepEqual(result.overlayOnlyDiagnostics, []);
+});
+
 test("detailed checking separates native, Braid, and lowering-only diagnostics", () => {
   const directory = mkdtempSync(join(tmpdir(), "sqlbraid-diagnostic-provenance-"));
   try {
@@ -426,6 +438,17 @@ test("detailed checking separates native, Braid, and lowering-only diagnostics",
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("overlay diagnostics preserve subexpressions inside guarded binds", () => {
+  const source =
+    'import {sql} from "@sqlbraid/template"; declare function fn(a:number,b:number):number; const badArg="bad", active=true; const q=sql`SELECT 1 /*@braid if ${active}*/ WHERE a = ${fn(badArg, 1)} /*@braid end*/`;';
+  const result = checkSourceDetailed(source, join(tmpdir(), "nested-bind.ts"), checkOptions);
+  const native = result.nativeTypeScriptDiagnostics.find((d) => d.code === "TS2345");
+  assert.ok(native);
+  assert.equal(source.slice(native.range.start, native.range.end), "badArg");
+  assert.deepEqual(result.overlayTypeScriptDiagnostics.find((d) => d.code === "TS2345")?.range, native.range);
+  assert.deepEqual(result.overlayOnlyDiagnostics, []);
 });
 
 test("detailed checking matches mapped diagnostics by source range, not repeated snippets", () => {
@@ -516,7 +539,7 @@ test("checker discovers mapped rows through a re-export", () => {
         include: ["*.ts"],
       }),
     );
-    const context = createProjectContext(projectFile);
+    using context = createProjectContext(projectFile);
     const sourceFile = context.program.getSourceFile(join(directory, "main.ts"));
     assert.ok(sourceFile);
     const discovered = discoverQueries(sourceFile.text, sourceFile.fileName, {
@@ -527,6 +550,21 @@ test("checker discovers mapped rows through a re-export", () => {
     });
     assert.equal(discovered.queries.length, 1);
     assert.equal(discovered.queries[0].mappedRow, true);
+    using unsaved = createProjectContext(projectFile, {
+      sources: new Map([[join(directory, "bridge.ts"), "export const sql = { rows: () => String.raw };"]]),
+    });
+    assert.deepEqual(unsaved.fileNames, context.fileNames);
+    const edited = 'import {css} from "foreign"; css`body`;';
+    assert.deepEqual(
+      discoverQueries(edited, sourceFile.fileName, { sourceFile, typeChecker: context.checker }).queries,
+      [],
+    );
+    const main = unsaved.program.getSourceFile(sourceFile.fileName);
+    assert.ok(main);
+    assert.equal(
+      discoverQueries(main.text, main.fileName, { sourceFile: main, typeChecker: unsaved.checker }).queries.length,
+      0,
+    );
     assert.equal(checkProject(projectFile, { moduleSpecifier: "@sqlbraid/template" }).length, 0);
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -556,7 +594,7 @@ test("checker preserves dialect identity through re-export when emitting compile
         include: ["*.ts"],
       }),
     );
-    const context = createProjectContext(projectFile);
+    using context = createProjectContext(projectFile);
     const emitted = emitSource(source, fileName, { compilerOptions: context.compilerOptions });
     assert.deepEqual(emitted.diagnostics, []);
     assert.match(emitted.outputText, /from "@sqlbraid\/template"/u);

@@ -1,0 +1,5 @@
+{
+  "compilerOptions": { "module": "esnext", "moduleResolution": "bundler", "strict": true, "types": [] },
+  "contentMappers": [{ "package": "@sqlbraid/vite" }],
+  "files": ["main.ts"]
+}

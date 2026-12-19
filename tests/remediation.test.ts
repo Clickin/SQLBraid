@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { test } from "vitest";
-import ts from "typescript";
+import * as ts from "typescript/sync";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { createStatementBindingDescription, parameterizedSql } from "@sqlbraid/core";
 import type { RenderedStatement, StatementBindingContext } from "@sqlbraid/core";
@@ -264,7 +264,7 @@ test("unguarded nullable binds report diagnostics at their original source range
       (diagnostic) =>
         diagnostic.code === "TS18047" &&
         diagnostic.range.start === start &&
-        diagnostic.range.end === start + "user.name".length,
+        diagnostic.range.end === start + "user".length,
     ),
   );
 });
@@ -296,7 +296,7 @@ test("project checking keeps one TypeScript program for re-exported tags and imp
       }),
     );
     const projectFile = join(directory, "tsconfig.json");
-    const context = createProjectContext(projectFile);
+    using context = createProjectContext(projectFile);
     assert.ok(context.fileNames.includes(join(directory, "main.ts")));
     assert.ok(context.fileNames.includes(join(directory, "bar.ts")));
     assert.ok(context.fileNames.includes(join(directory, "types.ts")));
@@ -354,7 +354,7 @@ test("project checking preserves TSX, MTS, and CTS source identities", () => {
         include: ["*.tsx", "*.mts", "*.cts", "*.d.ts"],
       }),
     );
-    const context = createProjectContext(projectFile);
+    using context = createProjectContext(projectFile);
     assert.ok(context.fileNames.includes(join(directory, "view.tsx")));
     assert.ok(context.fileNames.includes(join(directory, "module.mts")));
     assert.ok(context.fileNames.includes(join(directory, "module.cts")));
@@ -409,17 +409,28 @@ test("emits directive prologues, preserves compiler options, and maps generated 
   assert.equal(original.line, expected.line + 1);
   assert.equal(original.column, expected.character);
 
+  const inline = emitSource(source, "inline.ts", { compilerOptions: { inlineSourceMap: true, inlineSources: true } });
+  assert.equal(inline.sourceMapText, undefined);
+  const encoded = inline.outputText.match(/sourceMappingURL=data:application\/json;base64,(\S+)/u)?.[1];
+  assert.ok(encoded);
+  const inlineMap = new TraceMap(JSON.parse(Buffer.from(encoded, "base64").toString("utf8")));
+  assert.deepEqual(inlineMap.sourcesContent, [source]);
+  const pos = sourcePosition(inline.outputText, inline.outputText.indexOf("user.name"));
+  const mapped = originalPositionFor(inlineMap, { line: pos.line + 1, column: pos.character });
+  assert.equal(mapped.line, expected.line + 1);
+  assert.equal(mapped.column, expected.character);
+
   const commonJs = emitSource(
     'import {sql} from "@sqlbraid/template"; export const f = (value: number) => value + 1; export const q=sql`SELECT ${1}`;',
     "sqlbraid-options.ts",
     {
       moduleSpecifier: "@sqlbraid/template",
-      compilerOptions: { target: ts.ScriptTarget.ES5, module: ts.ModuleKind.CommonJS, sourceMap: false },
+      compilerOptions: { target: ts.ScriptTarget.ES2015, module: ts.ModuleKind.CommonJS, sourceMap: false },
     },
   );
   assert.equal(commonJs.sourceMapText, undefined);
   assert.match(commonJs.outputText, /require\(["']@sqlbraid\/template["']\)/u);
-  assert.doesNotMatch(commonJs.outputText, /=>/u);
+  assert.match(commonJs.outputText, /=>/u);
 });
 
 test("AST lowering is hygienic and preserves side effects, this, choose order, and multiple queries", async () => {

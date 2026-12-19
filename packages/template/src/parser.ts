@@ -12,6 +12,7 @@ import {
   buildUnits,
   decodeTemplateRawSegment,
   scanNext,
+  templateError,
   type DirectiveToken,
   type Unit,
 } from "./lexical.js";
@@ -25,7 +26,7 @@ interface ParseResult {
 
 function conditionOf(directive: DirectiveToken): number {
   if (directive.holes.length !== 1 || directive.text.trim())
-    throw new SqlRenderError("BRAID_CONDITION", "Directive condition must contain exactly one interpolation.");
+    throw templateError(directive, "BRAID_CONDITION", "Directive condition must contain exactly one interpolation.");
   return directive.holes[0];
 }
 
@@ -54,12 +55,12 @@ function parseSequence(
       continue;
     }
     if (stopNames.includes(token.name)) return { nodes, next: token.end, stop: token };
-    if (token.name === "end") throw new SqlRenderError("BRAID_STRUCTURE", "Unexpected @braid end.");
+    if (token.name === "end") throw templateError(token, "BRAID_STRUCTURE", "Unexpected @braid end.");
     if (token.name === "if") {
       const condition = conditionOf(token);
       const child = parseSequence(units, token.end, ["end"], depth + 1, profile, maxNestingDepth);
       if (!child.stop || child.stop.name !== "end")
-        throw new SqlRenderError("BRAID_STRUCTURE", "Missing @braid end for if.");
+        throw templateError(token, "BRAID_STRUCTURE", "Missing @braid end for if.");
       nodes.push({ kind: "if", condition, children: child.nodes, range: { start: token.start, end: child.next } });
       cursor = child.next;
       continue;
@@ -68,9 +69,9 @@ function parseSequence(
       const whens: { condition: number; children: readonly TemplateNode[]; range: SourceRange }[] = [];
       let otherwise: readonly TemplateNode[] | undefined;
       let branch = parseSequence(units, token.end, ["when", "otherwise", "end"], depth + 1, profile, maxNestingDepth);
-      if (!branch.stop) throw new SqlRenderError("BRAID_STRUCTURE", "Missing @braid end for choose.");
+      if (!branch.stop) throw templateError(token, "BRAID_STRUCTURE", "Missing @braid end for choose.");
       if (branch.nodes.some((node) => node.kind !== "text" || node.text.trim()))
-        throw new SqlRenderError("BRAID_STRUCTURE", "Choose must begin with when or otherwise.");
+        throw templateError(token, "BRAID_STRUCTURE", "Choose must begin with when or otherwise.");
       let stop = branch.stop;
       while (stop.name === "when") {
         const condition = conditionOf(stop);
@@ -83,22 +84,22 @@ function parseSequence(
           maxNestingDepth,
         );
         whens.push({ condition, children: content.nodes, range: { start: stop.start, end: content.next } });
-        if (!content.stop) throw new SqlRenderError("BRAID_STRUCTURE", "Missing branch terminator in choose.");
+        if (!content.stop) throw templateError(stop, "BRAID_STRUCTURE", "Missing branch terminator in choose.");
         branch = content;
         stop = content.stop;
       }
       if (stop.name === "otherwise") {
         if (stop.holes.length || stop.text.trim())
-          throw new SqlRenderError("BRAID_STRUCTURE", "otherwise does not accept a condition.");
+          throw templateError(stop, "BRAID_STRUCTURE", "otherwise does not accept a condition.");
         const content = parseSequence(units, branch.next, ["end"], depth + 1, profile, maxNestingDepth);
         if (!content.stop || content.stop.name !== "end")
-          throw new SqlRenderError("BRAID_STRUCTURE", "Missing @braid end for otherwise.");
+          throw templateError(stop, "BRAID_STRUCTURE", "Missing @braid end for otherwise.");
         otherwise = content.nodes;
         branch = content;
         stop = content.stop;
       }
       if (stop.name !== "end")
-        throw new SqlRenderError("BRAID_STRUCTURE", `Unexpected choose directive: ${stop.name}.`);
+        throw templateError(stop, "BRAID_STRUCTURE", `Unexpected choose directive: ${stop.name}.`);
       nodes.push({
         kind: "choose",
         whens,
@@ -110,23 +111,23 @@ function parseSequence(
     }
     if (token.name === "where" || token.name === "set" || token.name === "trim") {
       if (token.name !== "trim" && (token.holes.length || token.text.trim()))
-        throw new SqlRenderError("BRAID_ATTRIBUTES", `${token.name} does not accept attributes.`);
+        throw templateError(token, "BRAID_ATTRIBUTES", `${token.name} does not accept attributes.`);
       const child = parseSequence(units, token.end, ["end"], depth + 1, profile, maxNestingDepth);
       if (!child.stop || child.stop.name !== "end")
-        throw new SqlRenderError("BRAID_STRUCTURE", `Missing @braid end for ${token.name}.`);
+        throw templateError(token, "BRAID_STRUCTURE", `Missing @braid end for ${token.name}.`);
       const attributes =
         token.name === "where"
           ? { prefix: "WHERE ", prefixOverrides: ["AND", "OR"], suffix: "", suffixOverrides: [] }
           : token.name === "set"
             ? { prefix: "SET ", prefixOverrides: [], suffix: "", suffixOverrides: [","] }
-            : parseAttributes(token.text);
+            : parseAttributes(token.text, token);
       nodes.push({ kind: "trim", attributes, children: child.nodes, range: { start: token.start, end: child.next } });
       cursor = child.next;
       continue;
     }
     if (token.name === "when" || token.name === "otherwise")
-      throw new SqlRenderError("BRAID_STRUCTURE", `${token.name} is only valid inside choose.`);
-    throw new SqlRenderError("BRAID_DIRECTIVE", `Unknown @braid directive: ${token.name}.`);
+      throw templateError(token, "BRAID_STRUCTURE", `${token.name} is only valid inside choose.`);
+    throw templateError(token, "BRAID_DIRECTIVE", `Unknown @braid directive: ${token.name}.`);
   }
   return { nodes, next: cursor };
 }

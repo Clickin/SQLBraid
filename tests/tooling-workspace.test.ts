@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "vitest";
 import { generateModels } from "@sqlbraid/codegen";
@@ -92,6 +92,40 @@ test("workspace refreshes unsaved source and metadata evidence without writing g
     assert.equal(changed.config.codegen?.targets[0]?.name, "orders");
     workspace.dispose();
   } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("workspace drops stale references and pairs canonical sources with their own checker", async () => {
+  const directory = await mkdtemp(join(process.cwd(), ".sqlbraid-workspace-"));
+  const workspace = createWorkspace({ rootPath: directory, metadata: metadata("users") });
+  try {
+    const file = join(directory, "query.ts");
+    const other = join(directory, "other.ts");
+    const alias = join(directory, "alias");
+    const source =
+      'import {sql} from "./bar"; import {css} from "foreign"; css`body`; export const q = sql`SELECT id FROM public.users`;';
+    await writeFile(join(directory, "tsconfig.json"), JSON.stringify({ include: ["*.ts"] }));
+    await writeFile(join(directory, "bar.ts"), 'export {sql} from "@sqlbraid/template";');
+    await writeFile(file, source);
+    await symlink(directory, alias, "junction");
+    workspace.setDocument(file, source, 1);
+    workspace.setDocument(other, source, 1);
+    const service = await workspace.service();
+    const offset = source.indexOf("public.users");
+    assert.ok(service.hover(source, join(alias, "query.ts"), offset));
+    assert.doesNotThrow(() => service.hover(source + " ", file, offset));
+    const pending = service.references(source, file, offset);
+    workspace.setDocument(other, source + " ", 2);
+    workspace.invalidate();
+    assert.deepEqual(await pending, []);
+    const next = await workspace.service();
+    assert.ok(next.hover(source, file, offset));
+    const closing = next.references(source, file, offset);
+    workspace.dispose();
+    assert.deepEqual(await closing, []);
+  } finally {
+    workspace.dispose();
     await rm(directory, { recursive: true, force: true });
   }
 });

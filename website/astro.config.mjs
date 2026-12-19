@@ -106,6 +106,11 @@ export default defineConfig({
             { label: "Oracle", link: "/getting-started/oracle/" },
             { label: "SQL Server", link: "/getting-started/mssql/" },
             { label: "Vite", translations: { ko: "Vite" }, link: "/getting-started/vite/" },
+            {
+              label: "Import SQL files",
+              translations: { ko: "SQL 파일 가져오기" },
+              link: "/getting-started/sql-files/",
+            },
           ],
         },
         {

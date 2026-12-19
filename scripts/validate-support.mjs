@@ -3,7 +3,8 @@ import { readFile, readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import Ajv from "ajv/dist/2020.js";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { API } from "typescript/sync";
 import { validateFirstPartyPolicies } from "./type-policy-provenance.mjs";
 
 const scriptRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -170,46 +171,57 @@ export async function validateSupport({ root = scriptRoot } = {}) {
     }
   }
   const sourceCache = new Map();
-  for (const [id, entry] of Object.entries(registry)) {
-    let titles = sourceCache.get(entry.file);
-    if (!titles) {
-      let content;
-      try {
-        content = await readFile(join(root, entry.file), "utf8");
-      } catch {
-        fail("SUPPORT_TARGET_MISSING_TEST", `${id}: missing ${entry.file}.`);
+  const api = new API();
+  try {
+    for (const [id, entry] of Object.entries(registry)) {
+      let titles = sourceCache.get(entry.file);
+      if (!titles) {
+        let content;
+        try {
+          content = await readFile(join(root, entry.file), "utf8");
+        } catch {
+          fail("SUPPORT_TARGET_MISSING_TEST", `${id}: missing ${entry.file}.`);
+        }
+        titles = new Set();
+        const retained = api.createSourceFile(entry.file, content);
+        function visit(node) {
+          if (
+            ts.isCallExpression(node) &&
+            ts.isPropertyAccessExpression(node.expression) &&
+            ["skip", "skipIf", "todo"].includes(node.expression.name.text)
+          )
+            return;
+          if (
+            ts.isCallExpression(node) &&
+            node.arguments[0] &&
+            ts.isStringLiteralLikeNode(node.arguments[0]) &&
+            ((ts.isIdentifier(node.expression) && ["test", "it"].includes(node.expression.text)) ||
+              (ts.isPropertyAccessExpression(node.expression) &&
+                ts.isIdentifier(node.expression.expression) &&
+                node.expression.expression.text === "Deno" &&
+                node.expression.name.text === "test"))
+          )
+            titles.add(node.arguments[0].text);
+          node.forEachChild(visit);
+        }
+        try {
+          visit(retained.sourceFile);
+        } finally {
+          retained.dispose();
+        }
+        sourceCache.set(entry.file, titles);
       }
-      titles = new Set();
-      const source = ts.createSourceFile(entry.file, content, ts.ScriptTarget.Latest, true);
-      function visit(node) {
-        if (
-          ts.isCallExpression(node) &&
-          ts.isPropertyAccessExpression(node.expression) &&
-          ["skip", "skipIf", "todo"].includes(node.expression.name.text)
-        )
-          return;
-        if (
-          ts.isCallExpression(node) &&
-          node.arguments[0] &&
-          ts.isStringLiteralLike(node.arguments[0]) &&
-          ((ts.isIdentifier(node.expression) && ["test", "it"].includes(node.expression.text)) ||
-            (ts.isPropertyAccessExpression(node.expression) &&
-              ts.isIdentifier(node.expression.expression) &&
-              node.expression.expression.text === "Deno" &&
-              node.expression.name.text === "test"))
-        )
-          titles.add(node.arguments[0].text);
-        ts.forEachChild(node, visit);
-      }
-      visit(source);
-      sourceCache.set(entry.file, titles);
+      if (!titles.has(entry.title))
+        fail("SUPPORT_TARGET_MISSING_TEST", `${id}: ${entry.file} has no active literal test ${entry.title}.`);
     }
-    if (!titles.has(entry.title))
-      fail("SUPPORT_TARGET_MISSING_TEST", `${id}: ${entry.file} has no active literal test ${entry.title}.`);
+  } finally {
+    api.close();
   }
   const workspace = await json(join(root, "package.json"));
   const packages = new Map();
-  for (const directory of await readdir(join(root, "packages"))) {
+  for (const entry of await readdir(join(root, "packages"), { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const directory = entry.name;
     try {
       const manifest = await json(join(root, "packages", directory, "package.json"));
       packages.set(manifest.name, manifest);
