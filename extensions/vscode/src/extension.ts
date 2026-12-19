@@ -16,9 +16,13 @@ import {
   type ProjectEvidence,
 } from "./project.js";
 
-const EXTENSION_VERSION = "0.2.0";
-const LANGUAGE_SERVER_VERSION = "1.0.4";
-const CLI_VERSION = "1.1.0";
+const manifest = JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf8")) as {
+  version: string;
+  dependencies: Record<string, string>;
+};
+const EXTENSION_VERSION = manifest.version;
+const LANGUAGE_SERVER_VERSION = manifest.dependencies["@sqlbraid/language-server"].replace(/^workspace:/u, "");
+const CLI_VERSION = manifest.dependencies["@sqlbraid/cli"].replace(/^workspace:/u, "");
 const SERVER_ID = "sqlbraid-language-server";
 
 function nodeEnvironment(): NodeJS.ProcessEnv {
