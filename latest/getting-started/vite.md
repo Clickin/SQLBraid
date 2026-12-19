@@ -75,6 +75,11 @@ node dist/main.js
 
 The output is `[{ id: '1', name: 'Ada' }]`. The `AND name = ...` line stays in the SQL only when `name` is not `null`.
 
+## Import SQL files
+
+To keep a query in a separate file, see [Import SQL files](/SQLBraid/latest/getting-started/sql-files.md).
+`sqlFiles: true` enables the Vite transform. The TypeScript 7.1 content mapper checks the types.
+
 ## Plugin options
 
 `@sqlbraid/vite` targets Vite 8 and runs as a pre-transform. It recognizes tags imported from `@sqlbraid/*` dialect roots and `@sqlbraid/template`. If an application wraps a tag, configure custom tags:

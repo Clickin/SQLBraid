@@ -20,6 +20,7 @@ Assume ordinary SQL knowledge. Use these documents for SQLBraid-specific APIs, g
 - [MySQL quickstart](https://clickin.github.io/SQLBraid/latest/getting-started/mysql.md): Connect SQLBraid to mysql2 with either a direct connection or an explicit pool.
 - [Oracle quickstart](https://clickin.github.io/SQLBraid/latest/getting-started/oracle.md): Connect SQLBraid to node-oracledb in Thin mode with explicit Oracle parameter hints.
 - [PostgreSQL quickstart](https://clickin.github.io/SQLBraid/latest/getting-started/postgres.md): Connect SQLBraid to pg with either a direct client or an explicit pool.
+- [Import SQL files](https://clickin.github.io/SQLBraid/latest/getting-started/sql-files.md): Check named parameters in a SQL file with TypeScript 7.1 and load the query with Vite.
 - [Five-minute SQLite quickstart](https://clickin.github.io/SQLBraid/latest/getting-started/sqlite.md): Run your first SQLBraid query with Node's built-in SQLite driver.
 - [Browser SQLite and D1](https://clickin.github.io/SQLBraid/latest/getting-started/sqlite-browser.md): Use the SQLite WASM and Cloudflare D1 adapters without inventing a browser pool or cursor.
 - [Vite integration](https://clickin.github.io/SQLBraid/latest/getting-started/vite.md): Lower SQLBraid guarded templates in Vite 8 without taking over TypeScript or TSX transforms.
