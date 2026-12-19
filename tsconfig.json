@@ -60,6 +60,6 @@
       "@sqlbraid/sqlite/libsql": ["./packages/sqlite/src/libsql.ts"]
     }
   },
-  "include": ["./packages/**/*.ts", "packages/**/*.cts"],
+  "include": ["./packages/**/*.ts", "./packages/**/*.cts"],
   "exclude": ["node_modules", "dist"]
 }

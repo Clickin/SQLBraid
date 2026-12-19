@@ -651,8 +651,15 @@ libSQL, SQLite WASM and D1 must share behavioral conformance where their native
 capabilities overlap. Do not act as if unsupported streaming or session features
 exist.
 
-Keep the packed-consumer validation: `publint`, Are The Types Wrong, ESM and type
-resolution, executables, engine metadata and no leakage of monorepo paths.
+Use native TypeScript 7 for builds, tooling and package validation. Do not
+install TypeScript Classic or tools that require it, including in isolated
+validation environments.
+
+Keep `publint` and the packed-consumer checks. For each public package export,
+verify that Node resolves the JavaScript entry point and TypeScript resolves
+the matching declaration in NodeNext and Bundler modes. Check the CommonJS
+Webpack loader separately from the ESM entry points. Keep the checks for
+executables, engine metadata and leakage of monorepo paths.
 
 Keep the PV6 regression gates for:
 

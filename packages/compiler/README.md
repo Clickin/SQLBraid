@@ -20,7 +20,8 @@ Use `typescript/ast` for syntax nodes and `typescript/sync` for programs, checke
 The compiler accepts `RawCompilerOptions`. The minimum emit target is ES2015.
 Use the source file and checker from the same context.
 
-Dispose of each source or project context after use. A context owns a native compiler process.
+Dispose of each source or project context after use. By default, the context owns a native compiler process.
+If you pass an `api` instance, the context releases only its snapshot. Close the API after you dispose of all its contexts.
 
 ```ts
 import { createSourceContext, discoverQueries } from "@sqlbraid/compiler";

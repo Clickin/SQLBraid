@@ -1,3 +1,4 @@
+import { parseTree, findNodeAtLocation, type Node } from "jsonc-parser";
 import * as ts from "typescript/ast";
 import { API, ScriptKind } from "typescript/sync";
 import type { CodegenResult } from "@sqlbraid/codegen";
@@ -20,16 +21,14 @@ export function targetForRelation(
 }
 export function generatedIndexes(options: LanguageServiceOptions): readonly GeneratedIndex[] {
   const indexes: GeneratedIndex[] = [];
-  for (const target of options.targets ?? []) {
-    if (
-      !target.outFile ||
-      !target.generatedSource ||
-      !target.generation ||
-      target.generatedSource !== target.generation.source
-    )
-      continue;
-    using api = new API();
-    const { sourceFile: file } = api.createSourceFile(target.outFile, target.generatedSource, {
+  const targets = options.targets?.filter(
+    (target) => target.generatedSource && target.generatedSource === target.generation?.source,
+  );
+  if (!targets?.length) return indexes;
+  using api = new API();
+  for (const target of targets) {
+    if (!target.outFile || !target.generatedSource) continue;
+    using retained = api.createSourceFile(target.outFile, target.generatedSource, {
       scriptKind: ScriptKind.TS,
     });
     const declarations = new Map<string, Range>();
@@ -46,66 +45,39 @@ export function generatedIndexes(options: LanguageServiceOptions): readonly Gene
       }
       node.forEachChild(visit);
     }
-    visit(file);
+    visit(retained.sourceFile);
     indexes.push({ target, declarations, properties });
   }
   return indexes;
 }
-function metadataObjectProperty(object: ts.ObjectLiteralExpression, key: string): ts.PropertyAssignment | undefined {
-  return object.properties.find(
-    (property): property is ts.PropertyAssignment =>
-      ts.isPropertyAssignment(property) &&
-      (ts.isStringLiteral(property.name) ? property.name.text : property.name.getText()) === key,
-  );
+function jsonRange(node: Node): Range {
+  return sourceRange(node.offset, node.offset + node.length);
 }
-function jsonObjectIdentity(object: ts.ObjectLiteralExpression): string | undefined {
-  const identity = metadataObjectProperty(object, "identity")?.initializer;
-  return identity && ts.isStringLiteral(identity) ? identity.text : undefined;
-}
+
 export function metadataIndex(target: ToolingTarget): MetadataIndex | undefined {
   if (!target.metadataPath || !target.metadataSource) return undefined;
-  using api = new API();
-  const { sourceFile: file } = api.createSourceFile(target.metadataPath, target.metadataSource, {
-    scriptKind: ScriptKind.JSON,
-  });
-  const root =
-    file.statements[0] &&
-    ts.isExpressionStatement(file.statements[0]) &&
-    ts.isObjectLiteralExpression(file.statements[0].expression)
-      ? file.statements[0].expression
-      : undefined;
-  if (!root) return undefined;
+  const root = parseTree(target.metadataSource);
+  if (root?.type !== "object") return undefined;
   const relations = new Map<string, { readonly range: Range; readonly columns: ReadonlyMap<string, Range> }>();
-  const relationContainer = metadataObjectProperty(root, "relations")?.initializer;
-  if (relationContainer && ts.isObjectLiteralExpression(relationContainer))
-    for (const property of relationContainer.properties) {
-      if (!ts.isPropertyAssignment(property) || !ts.isObjectLiteralExpression(property.initializer)) continue;
-      const identity = jsonObjectIdentity(property.initializer);
-      if (!identity) continue;
-      const columns = new Map<string, Range>();
-      const columnContainer = metadataObjectProperty(property.initializer, "columns")?.initializer;
-      if (columnContainer && ts.isArrayLiteralExpression(columnContainer))
-        for (const item of columnContainer.elements)
-          if (ts.isObjectLiteralExpression(item)) {
-            const nameNode = metadataObjectProperty(item, "name")?.initializer;
-            const name = nameNode && ts.isStringLiteral(nameNode) ? nameNode.text : undefined;
-            if (name) columns.set(name, sourceRange(item.getStart(), item.end));
-          }
-      relations.set(identity, {
-        range: sourceRange(property.initializer.getStart(), property.initializer.end),
-        columns,
-      });
+  for (const property of findNodeAtLocation(root, ["relations"])?.children ?? []) {
+    const relation = property.children?.[1];
+    if (relation?.type !== "object") continue;
+    const identity = findNodeAtLocation(relation, ["identity"])?.value;
+    if (typeof identity !== "string") continue;
+    const columns = new Map<string, Range>();
+    for (const item of findNodeAtLocation(relation, ["columns"])?.children ?? []) {
+      const name = findNodeAtLocation(item, ["name"])?.value;
+      if (typeof name === "string") columns.set(name, jsonRange(item));
     }
+    relations.set(identity, { range: jsonRange(relation), columns });
+  }
   const routines = new Map<string, Range>();
-  const routineContainer = metadataObjectProperty(root, "routines")?.initializer;
-  if (routineContainer && ts.isObjectLiteralExpression(routineContainer))
-    for (const property of routineContainer.properties)
-      if (ts.isPropertyAssignment(property) && ts.isArrayLiteralExpression(property.initializer))
-        for (const item of property.initializer.elements)
-          if (ts.isObjectLiteralExpression(item)) {
-            const identity = jsonObjectIdentity(item);
-            if (identity) routines.set(identity, sourceRange(item.getStart(), item.end));
-          }
+  for (const property of findNodeAtLocation(root, ["routines"])?.children ?? []) {
+    for (const item of property.children?.[1]?.children ?? []) {
+      const identity = findNodeAtLocation(item, ["identity"])?.value;
+      if (typeof identity === "string") routines.set(identity, jsonRange(item));
+    }
+  }
   return { target, relations, routines };
 }
 export function metadataRange(

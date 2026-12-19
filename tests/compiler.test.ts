@@ -440,6 +440,17 @@ test("detailed checking separates native, Braid, and lowering-only diagnostics",
   }
 });
 
+test("overlay diagnostics preserve subexpressions inside guarded binds", () => {
+  const source =
+    'import {sql} from "@sqlbraid/template"; declare function fn(a:number,b:number):number; const badArg="bad", active=true; const q=sql`SELECT 1 /*@braid if ${active}*/ WHERE a = ${fn(badArg, 1)} /*@braid end*/`;';
+  const result = checkSourceDetailed(source, join(tmpdir(), "nested-bind.ts"), checkOptions);
+  const native = result.nativeTypeScriptDiagnostics.find((d) => d.code === "TS2345");
+  assert.ok(native);
+  assert.equal(source.slice(native.range.start, native.range.end), "badArg");
+  assert.deepEqual(result.overlayTypeScriptDiagnostics.find((d) => d.code === "TS2345")?.range, native.range);
+  assert.deepEqual(result.overlayOnlyDiagnostics, []);
+});
+
 test("detailed checking matches mapped diagnostics by source range, not repeated snippets", () => {
   const source =
     "import { sql } from '@sqlbraid/template'; /* string */ const comment = 'string'; const first: string = 1; const q=sql`SELECT 1 /*@braid if ${true}*/ WHERE value = ${1} /*@braid end*/`; const second: string = 2; class Base { x = 1; } class Child extends Base { query = sql`SELECT 1 /*@braid if ${true}*/ WHERE value = ${super.x} /*@braid end*/`; }";
@@ -542,6 +553,12 @@ test("checker discovers mapped rows through a re-export", () => {
     using unsaved = createProjectContext(projectFile, {
       sources: new Map([[join(directory, "bridge.ts"), "export const sql = { rows: () => String.raw };"]]),
     });
+    assert.deepEqual(unsaved.fileNames, context.fileNames);
+    const edited = 'import {css} from "foreign"; css`body`;';
+    assert.deepEqual(
+      discoverQueries(edited, sourceFile.fileName, { sourceFile, typeChecker: context.checker }).queries,
+      [],
+    );
     const main = unsaved.program.getSourceFile(sourceFile.fileName);
     assert.ok(main);
     assert.equal(

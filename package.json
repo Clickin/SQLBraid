@@ -110,7 +110,7 @@
     "oxfmt": "^0.68.0",
     "oxlint": "1.83.0",
     "publint": "0.3.24",
-    "tsdown": "0.23.10",
+    "tsdown": "0.23.11",
     "typescript": "7.1.2",
     "vite": "8.3.0",
     "vitest": "5.0.0"

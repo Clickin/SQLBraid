@@ -193,11 +193,10 @@ function collectExport(value, metadata, records, seen = new WeakSet()) {
   }
 }
 
-async function loadSourceModule(packageName, root) {
+async function loadSourceModule(packageName, root, api) {
   const sourcePath = join(root, "packages", packageName, "src", "type-policy.ts");
   const source = await readFile(sourcePath, "utf8");
   const temp = await mkdtemp(join(root, ".sqlbraid-policy-source-"));
-  const api = new ts.API();
   try {
     const coreSourceDir = join(root, "packages", "core", "src");
     const coreFiles = (await readdir(coreSourceDir)).filter((file) => file.endsWith(".ts"));
@@ -223,7 +222,6 @@ async function loadSourceModule(packageName, root) {
     const module = await import(`${pathToFileURL(policyOut).href}?source=${Date.now()}`);
     return { module, sourcePath };
   } finally {
-    api.close();
     await rm(temp, { recursive: true, force: true });
   }
 }
@@ -231,32 +229,37 @@ async function loadSourceModule(packageName, root) {
 /** Load first-party policy/profile sources, never package dist artifacts. */
 export async function loadFirstPartyPolicies({ root = scriptRoot, packages = FIRST_PARTY_PACKAGES } = {}) {
   const records = [];
-  for (const packageName of packages) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- Bound transpilation, module loading, and temporary-tree cleanup to one package at a time.
-    const { module, sourcePath } = await loadSourceModule(packageName, root);
-    for (const [exportName, value] of Object.entries(module)) {
-      if (typeof value === "function" && /typePolicyFor(?:Profile|[A-Z].*Profile)$/u.test(exportName)) {
-        for (const json of PROFILE_VALUES)
-          for (const temporal of PROFILE_VALUES) {
-            let selected;
-            try {
-              selected = value({ json, temporal });
-            } catch (error) {
-              failure(
-                "TYPE_POLICY_PROFILE",
-                `${packageName}/${exportName}(${json},${temporal}) failed: ${error.message}`,
+  const api = new ts.API();
+  try {
+    for (const packageName of packages) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- Bound transpilation, module loading, and temporary-tree cleanup to one package at a time.
+      const { module, sourcePath } = await loadSourceModule(packageName, root, api);
+      for (const [exportName, value] of Object.entries(module)) {
+        if (typeof value === "function" && /typePolicyFor(?:Profile|[A-Z].*Profile)$/u.test(exportName)) {
+          for (const json of PROFILE_VALUES)
+            for (const temporal of PROFILE_VALUES) {
+              let selected;
+              try {
+                selected = value({ json, temporal });
+              } catch (error) {
+                failure(
+                  "TYPE_POLICY_PROFILE",
+                  `${packageName}/${exportName}(${json},${temporal}) failed: ${error.message}`,
+                );
+              }
+              collectExport(
+                selected,
+                { packageName, exportName: `${exportName}(${json},${temporal})`, sourcePath, profileId: selected?.id },
+                records,
               );
             }
-            collectExport(
-              selected,
-              { packageName, exportName: `${exportName}(${json},${temporal})`, sourcePath, profileId: selected?.id },
-              records,
-            );
-          }
-      } else {
-        collectExport(value, { packageName, exportName, sourcePath }, records);
+        } else {
+          collectExport(value, { packageName, exportName, sourcePath }, records);
+        }
       }
     }
+  } finally {
+    api.close();
   }
   const byId = new Map();
   for (const record of records) {

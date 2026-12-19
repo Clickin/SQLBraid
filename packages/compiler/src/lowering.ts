@@ -109,7 +109,7 @@ function topLevelAwaitOrYield(node: ts.Expression): boolean {
 }
 
 interface SourceChunk extends SourceMapOrigin {
-  readonly kind: "source" | "binding" | "helper";
+  readonly kind: "source" | "helper";
 }
 
 export interface LoweredSource {
@@ -178,14 +178,14 @@ export function lowerSourceFile(
   });
   if (!queries.length) return { sourceText: file.text, diagnostics, origins, chunks };
   let next = 0;
-  function copy(start: number, end: number, binding = false) {
+  function copy(start: number, end: number) {
     while (next < queries.length && queries[next].range.start < end) {
       const query = queries[next++];
       append(file.text.slice(start, query.range.start), { start, end: query.range.start }, "source");
       lower(query);
       start = query.range.end;
     }
-    append(file.text.slice(start, end), { start, end }, binding ? "binding" : "source");
+    append(file.text.slice(start, end), { start, end }, "source");
   }
   function lower(query: DiscoveredQuery) {
     const { range, ir } = query;
@@ -219,7 +219,7 @@ return ${values}[index];
     function expression(index: number) {
       const binding = query.bindings[index].range;
       if (runtime) write(`${read}(${index}, () => (`);
-      copy(binding.start, binding.end, true);
+      copy(binding.start, binding.end);
       if (runtime) write("))");
     }
     function branch(index: number, children: readonly TemplateNode[]) {

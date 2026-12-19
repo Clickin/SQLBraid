@@ -1,5 +1,11 @@
-import { SqlRenderError, type DialectLexicalProfile, type TrimAttributes } from "@sqlbraid/core";
-import { DEFAULT_LEXICAL_PROFILE, isEscapeStringQuote, isWordCharacter, oracleQClose } from "./lexical.js";
+import type { DialectLexicalProfile, TrimAttributes, SourceRange } from "@sqlbraid/core";
+import {
+  DEFAULT_LEXICAL_PROFILE,
+  isEscapeStringQuote,
+  isWordCharacter,
+  oracleQClose,
+  templateError,
+} from "./lexical.js";
 
 const DOLLAR_QUOTE = /\$[A-Za-z0-9_]*\$/y;
 
@@ -22,19 +28,19 @@ export function splitTrimOverrides(value: string | undefined): readonly string[]
     .filter(Boolean);
 }
 
-export function parseAttributes(text: string): TrimAttributes {
+export function parseAttributes(text: string, range: SourceRange): TrimAttributes {
   const attributes: Record<string, string> = {};
   const pattern = /(prefix|prefixOverrides|suffix|suffixOverrides)\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+))/g;
   let match: RegExpExecArray | null;
   let consumed = "";
   while ((match = pattern.exec(text)) !== null) {
     if (attributes[match[1]] !== undefined)
-      throw new SqlRenderError("BRAID_ATTRIBUTES", `Duplicate trim attribute: ${match[1]}`);
+      throw templateError(range, "BRAID_ATTRIBUTES", `Duplicate trim attribute: ${match[1]}`);
     attributes[match[1]] = match[2] ?? match[3] ?? match[4] ?? "";
     consumed += match[0];
   }
   const unknown = text.replace(pattern, "").trim();
-  if (unknown) throw new SqlRenderError("BRAID_ATTRIBUTES", `Unsupported trim attributes: ${unknown}`);
+  if (unknown) throw templateError(range, "BRAID_ATTRIBUTES", `Unsupported trim attributes: ${unknown}`);
   return {
     prefix: attributes.prefix ?? "",
     prefixOverrides: splitTrimOverrides(attributes.prefixOverrides),

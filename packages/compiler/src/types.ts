@@ -1,5 +1,5 @@
 import type { SourceFile } from "typescript/ast";
-import type { Checker, Program, RawCompilerOptions } from "typescript/sync";
+import type { API, Checker, Program, RawCompilerOptions } from "typescript/sync";
 import type { Dialect, QueryResultKind, TemplateIr } from "@sqlbraid/core";
 
 /** Half-open source range in the original file, preserved through diagnostics and source maps. */
@@ -55,6 +55,8 @@ export interface OverlayOptions {
   readonly tagExport?: string;
   readonly dialect?: Dialect;
   readonly limits?: { readonly maxNestingDepth?: number };
+  /** Caller-owned API. Dispose contexts before closing this API. */
+  readonly api?: API;
   readonly compilerOptions?: RawCompilerOptions;
   readonly typeChecker?: Checker;
   readonly sourceFile?: SourceFile;
@@ -75,6 +77,7 @@ export interface TypeScriptProjectContext extends Disposable {
   readonly projectFile: string;
   readonly compilerOptions: RawCompilerOptions;
   readonly fileNames: readonly string[];
+  readonly api: API;
   readonly program: Program;
   readonly checker: Checker;
 }
@@ -82,6 +85,7 @@ export interface TypeScriptProjectContext extends Disposable {
 /** Reusable TypeScript program/checker context for one in-memory source file. */
 export interface TypeScriptSourceContext extends Disposable {
   readonly compilerOptions: RawCompilerOptions;
+  readonly api: API;
   readonly program: Program;
   readonly sourceFile: SourceFile;
   readonly checker: Checker;

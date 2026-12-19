@@ -26,7 +26,7 @@ test("TypeScript 7.1 checks SQL imports and shows SQL and TS errors together", (
   assert.equal(valid.status, 0, valid.output);
   const invalid = check("errors.json");
   assert.notEqual(invalid.status, 0);
-  assert.match(invalid.output, /invalid\.sql.*sqlbraid1001: Missing @braid end/);
+  assert.match(invalid.output, /invalid\.sql\(2,12\).*sqlbraid1001: Missing @braid end/);
   assert.match(invalid.output, /conflict\.sql\(2,14\).*Conflicting types for SQL parameter id/);
   assert.match(invalid.output, /condition\.sql.*SQL condition flag must be boolean/);
   assert.match(invalid.output, /errors\.ts.*TS2322/);
@@ -118,7 +118,10 @@ test("Vite loads the same SQL file, skips inactive reads and binds values", asyn
       loc: { file: resolve(root, "conflict.sql"), line: 2, column: 13 },
     });
     await assert.rejects(server.ssrLoadModule("/condition.sql"), /SQL condition flag must be boolean/);
-    await assert.rejects(server.ssrLoadModule("/invalid.sql"), /Missing @braid end/);
+    await assert.rejects(server.ssrLoadModule("/invalid.sql"), {
+      message: /Missing @braid end/,
+      loc: { file: resolve(root, "invalid.sql"), line: 2, column: 11 },
+    });
   } finally {
     await server.close();
   }

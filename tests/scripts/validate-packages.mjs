@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 import { runtimePackages } from "./audit-runtime.mjs";
 import { validateRuntimeCompatibility } from "../../scripts/validate-runtime-compatibility.mjs";
 import { API } from "typescript/sync";
+import { verifyPackageExports } from "./package-exports.mjs";
 
 const execFile = promisify(execFileCallback);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -383,7 +384,6 @@ try {
       }
     }
     await run("pnpm", ["exec", "publint", "run", tarball, "--strict"]);
-    await run("pnpm", ["dlx", "@arethetypeswrong/cli@0.18.5", tarball, "--profile", "esm-only", "--no-emoji"]);
   }
   if (packInputDir && inputTarballs.size !== packageNames.length)
     throw new Error(
@@ -649,6 +649,7 @@ try {
   await writeFile(join(consumer, "packages/core/src/index.ts"), "export const sql = 1;\n");
   await writeFile(join(consumer, "packages/postgres/src/index.ts"), "export const sql = 2;\n");
   await run("npm", ["install", "--ignore-scripts"], consumer);
+  verifyPackageExports(consumer, Object.keys(dependencies));
   const runtimeConsumer = join(temp, "runtime-consumer");
   await mkdir(runtimeConsumer);
   const runtimeConsumerManifest = {

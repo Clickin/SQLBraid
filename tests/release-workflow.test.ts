@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "vitest";
-import { parse } from "yaml";
+import { parse, parseAllDocuments } from "yaml";
 import { allPlan, planChanges } from "../scripts/ci-plan.mjs";
 import { releasePrereleaseArg } from "../scripts/release.mjs";
 
@@ -121,6 +121,16 @@ function graph(
 }
 
 const mutationJobs = ["release-recover", "release-draft"];
+
+test("the workspace resolves only the pinned native TypeScript compiler", () => {
+  const locks = parseAllDocuments(readFileSync(new URL("../pnpm-lock.yaml", import.meta.url), "utf8"));
+  const { devDependencies } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.match(devDependencies.typescript, /^7\./u);
+  assert.deepEqual(
+    locks.flatMap((lock) => Object.keys(lock.toJS().packages ?? {})).filter((key) => key.startsWith("typescript@")),
+    [`typescript@${devDependencies.typescript}`],
+  );
+});
 
 test("dispatch defaults to certification and version tags trigger all three validation workflows", () => {
   assert.deepEqual(release.on.workflow_dispatch?.inputs?.release_mode.options, [

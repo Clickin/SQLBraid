@@ -36,11 +36,13 @@ function createTemplateStrings(values: readonly string[], rawValues: readonly st
   return Object.freeze(strings) as unknown as TemplateStringsArray;
 }
 
-export function sourceFileFor(sourceText: string, fileName: string, options: OverlayOptions): ts.SourceFile {
+export function sourceContextFor(sourceText: string, fileName: string, options: OverlayOptions) {
   const file = options.sourceFile;
-  if (file?.text === sourceText && resolve(file.fileName) === resolve(fileName)) return file;
-  using api = new API();
-  return api.createSourceFile(fileName, sourceText).sourceFile;
+  if (file?.text === sourceText && resolve(file.fileName) === resolve(fileName))
+    return { sourceFile: file, typeChecker: options.typeChecker };
+  using api = options.api ? undefined : new API();
+  using retained = (options.api ?? api!).createSourceFile(fileName, sourceText);
+  return { sourceFile: retained.sourceFile, typeChecker: undefined };
 }
 
 function configuredModules(options: OverlayOptions): readonly string[] {
@@ -454,13 +456,14 @@ export function hasGuard(nodes: readonly TemplateNode[]): boolean {
 
 /** Discover supported SQLBraid tags and parse their templates without executing application expressions. */
 export function discoverQueries(sourceText: string, fileName: string, options: OverlayOptions): SourceAnalysisResult {
-  const sourceFile = sourceFileFor(sourceText, fileName, options);
+  const { sourceFile, typeChecker } = sourceContextFor(sourceText, fileName, options);
+  const tagOptions = { ...options, typeChecker };
   const bindings = importBindings(sourceFile, options);
   let api: API | undefined;
   let resolver: ModuleResolver | undefined;
   function resolveModule(specifier: string) {
-    api ??= new API();
-    resolver ??= api.createModuleResolver(options.compilerOptions ?? defaultCompilerOptions());
+    const owner = options.api ?? (api ??= new API());
+    resolver ??= owner.createModuleResolver(options.compilerOptions ?? defaultCompilerOptions());
     return resolver.resolveModuleName(specifier, dirname(sourceFile.fileName)).resolvedModule?.resolvedFileName;
   }
   const tagExport = options.tagExport ?? "sql";
@@ -468,7 +471,7 @@ export function discoverQueries(sourceText: string, fileName: string, options: O
   const diagnostics: CompileDiagnostic[] = [];
   function visit(node: ts.Node): void {
     if (ts.isTaggedTemplateExpression(node)) {
-      const identity = tagIdentity(node.tag, bindings, tagExport, resolveModule, options);
+      const identity = tagIdentity(node.tag, bindings, tagExport, resolveModule, tagOptions);
       const declaredRowType =
         identity.declaredResultKind === "unknown" ? undefined : node.typeArguments?.[0]?.getText();
       if (identity.name && identity.moduleSpecifier) {
@@ -517,6 +520,7 @@ export function discoverQueries(sourceText: string, fileName: string, options: O
     visit(sourceFile);
     return { queries, diagnostics };
   } finally {
+    resolver?.dispose();
     api?.close();
   }
 }

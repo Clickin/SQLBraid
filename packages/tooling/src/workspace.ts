@@ -1,3 +1,4 @@
+import { API } from "typescript/sync";
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
@@ -159,6 +160,7 @@ export function createWorkspace(options: WorkspaceOptions): ToolingWorkspace {
   const requests = new Set<{ cancellation: Cancellation | undefined }>();
   let disposed = false;
   let pendingRefresh: Promise<WorkspaceState> | undefined;
+  let api: API | undefined;
   let projectContext: TypeScriptProjectContext | undefined;
   let projectContextKey: string | undefined;
   let semanticService: SqlBraidLanguageService | undefined;
@@ -175,12 +177,14 @@ export function createWorkspace(options: WorkspaceOptions): ToolingWorkspace {
     }
     checkCancellation(cancellation);
     const evidence = await fileEvidence(path, fileCache, maxEntries, cancellation);
+    checkCancellation(cancellation);
     const key = `${evidence?.key}:${revision}`;
     if (key === projectContextKey) return projectContext;
     projectContext?.[Symbol.dispose]();
     projectContext = undefined;
     try {
       projectContext = createProjectContext(path, {
+        api: (api ??= new API()),
         compilerOptions: options.compilerOptions,
         sources: new Map([...documents].map(([name, document]) => [name, document.sourceText])),
       });
@@ -360,7 +364,12 @@ export function createWorkspace(options: WorkspaceOptions): ToolingWorkspace {
       key,
       options: {
         ...semanticOptions,
-        ...(context ? { program: context.program, typeChecker: context.checker } : {}),
+        // Borrow native handles only for synchronous work on the current snapshot.
+        sourceOptions(fileName, text) {
+          if (!context || context !== projectContext) return;
+          const sourceFile = context.program.getSourceFile(canonicalPath(fileName, rootPath));
+          if (sourceFile?.text === text) return { sourceFile, typeChecker: context.checker, api: context.api };
+        },
       },
       metadata,
       targets,
@@ -431,6 +440,7 @@ export function createWorkspace(options: WorkspaceOptions): ToolingWorkspace {
         if (semanticService && semanticKey === refreshed.key) return semanticService;
         semanticService = createLanguageService({
           ...refreshed.options,
+          isCurrent: () => !disposed && revision === currentRevision && semanticKey === refreshed.key,
           metadata: refreshed.metadata,
           targets: refreshed.targets,
           sources: refreshed.sources,
@@ -482,6 +492,8 @@ export function createWorkspace(options: WorkspaceOptions): ToolingWorkspace {
       projectContext?.[Symbol.dispose]();
       projectContext = undefined;
       projectContextKey = undefined;
+      api?.close();
+      api = undefined;
     },
   };
 }

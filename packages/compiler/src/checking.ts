@@ -5,12 +5,11 @@ import {
   flattenDiagnosticMessage,
   ModuleKind,
   ModuleResolutionKind,
-  type Program,
   type RawCompilerOptions,
 } from "typescript/sync";
 import { createFileSystemLayer } from "typescript/fs";
 import { dirname, resolve } from "node:path";
-import { compilerOptionsFor, defaultCompilerOptions, discoverQueries, sourceFileFor } from "./discovery.js";
+import { compilerOptionsFor, defaultCompilerOptions, discoverQueries, sourceContextFor } from "./discovery.js";
 import { hasMappedRowsTag, lowerSourceFile, mappedRowType, queryNodeFor } from "./lowering.js";
 import type {
   CompileDiagnostic,
@@ -32,8 +31,7 @@ export function createVirtualOverlay(
   options: OverlayOptions,
 ): VirtualTypeScriptOverlay {
   const compilerOptions = compilerOptionsFor(options);
-  let sourceFile = sourceFileFor(sourceText, fileName, options);
-  let typeChecker = options.typeChecker;
+  let { sourceFile, typeChecker } = sourceContextFor(sourceText, fileName, options);
   using context =
     !typeChecker && hasMappedRowsTag(sourceFile) ? createSourceContext(sourceText, fileName, options) : undefined;
   if (context) {
@@ -44,7 +42,8 @@ export function createVirtualOverlay(
     ...options,
     compilerOptions,
     sourceFile,
-    ...(typeChecker ? { typeChecker } : {}),
+    api: context?.api ?? options.api,
+    typeChecker,
   });
   const queryTypes: OverlayQueryType[] = discovered.queries.map((query) => {
     const node = queryNodeFor(sourceFile, query);
@@ -70,12 +69,12 @@ export function createVirtualOverlay(
   };
 }
 
-function nativeProgram(
+function nativeSnapshot(
   api: API,
   rootFiles: readonly string[],
   options: RawCompilerOptions,
   sources: ReadonlyMap<string, string>,
-): Program {
+) {
   const { baseUrl, paths, ...rest } = options;
   const base =
     baseUrl ??
@@ -95,15 +94,15 @@ function nativeProgram(
   return api.createSnapshot({
     fileSystem: createFileSystemLayer([...sources]),
     createPrograms: [{ rootFiles, compilerOptions }],
-  }).operation.createdPrograms[0];
+  });
 }
 
 function mapGeneratedRange(record: FileRecord, start: number, end: number): SourceRange {
   const chunk = record.lowered.chunks.find((item) => start >= item.generatedStart && start < item.generatedEnd);
   if (!chunk) return { start: record.sourceText.length, end: record.sourceText.length };
-  if (chunk.kind !== "source") return { start: chunk.sourceStart, end: chunk.sourceEnd };
+  if (chunk.kind === "helper") return { start: chunk.sourceStart, end: chunk.sourceEnd };
   const delta = chunk.sourceStart - chunk.generatedStart;
-  return { start: start + delta, end: Math.min(end + delta, record.sourceText.length) };
+  return { start: start + delta, end: Math.min(end + delta, chunk.sourceEnd) };
 }
 
 interface FileRecord {
@@ -127,15 +126,15 @@ function programDiagnostics(
   const files = new Map(records.map((record) => [resolve(record.fileName), record]));
   const options = context.compilerOptions;
   const changed = overlay && records.some((record) => record.lowered.chunks.length > 0);
-  using api = changed ? new API() : undefined;
-  const program = api
-    ? nativeProgram(
-        api,
+  using snapshot = changed
+    ? nativeSnapshot(
+        context.api,
         [...files.keys()],
         options,
         new Map([...files].map(([path, record]) => [path, record.lowered.sourceText])),
       )
-    : context.program;
+    : undefined;
+  const program = snapshot?.operation.createdPrograms[0] ?? context.program;
   const diagnostics: CompileDiagnostic[] = [];
   const seen = new Set<string>();
   for (const diagnostic of [
@@ -217,21 +216,25 @@ export function createSourceContext(
   options: TypeScriptCheckOptions,
 ): TypeScriptSourceContext {
   const compilerOptions = compilerOptionsFor(options);
-  const api = new API();
+  const api = options.api ?? new API();
+  let snapshot: ReturnType<typeof nativeSnapshot> | undefined;
   try {
     const path = resolve(fileName);
-    const program = nativeProgram(api, [path], compilerOptions, new Map([[path, sourceText]]));
+    snapshot = nativeSnapshot(api, [path], compilerOptions, new Map([[path, sourceText]]));
+    const program = snapshot.operation.createdPrograms[0];
     const sourceFile = program.getSourceFile(path);
     if (!sourceFile) throw new Error(`TypeScript did not load ${path}.`);
     return {
+      api,
       compilerOptions,
       program,
       sourceFile,
       checker: program.getProject().checker,
-      [Symbol.dispose]: () => api.close(),
+      [Symbol.dispose]: () => (options.api ? snapshot?.dispose() : api.close()),
     };
   } catch (error) {
-    api.close();
+    if (options.api) snapshot?.dispose();
+    else api.close();
     throw error;
   }
 }
@@ -243,6 +246,7 @@ function checkRecord(context: TypeScriptSourceContext, options: TypeScriptCheckO
     ...options,
     compilerOptions,
     sourceFile,
+    api: context.api,
     typeChecker: checker,
   });
   return { fileName, sourceText, lowered: lowerSourceFile(sourceFile, discovered, "checker") };
@@ -291,26 +295,30 @@ function readProject(api: API, projectFile: string) {
 /** Load a tsconfig-backed project context; project files are read through TypeScript's normal config rules. */
 export function createProjectContext(
   projectFile: string,
-  options: Pick<TypeScriptCheckOptions, "compilerOptions"> & { readonly sources?: ReadonlyMap<string, string> } = {},
+  options: Pick<TypeScriptCheckOptions, "compilerOptions" | "api"> & {
+    readonly sources?: ReadonlyMap<string, string>;
+  } = {},
 ): TypeScriptProjectContext {
-  const api = new API();
+  const api = options.api ?? new API();
   try {
     const parsed = readProject(api, projectFile);
     const compilerOptions = { ...parsed.compilerOptions, ...options.compilerOptions };
     const sources = new Map<string, string>();
     for (const [name, text] of options.sources ?? []) sources.set(resolve(name), text);
-    const fileNames = [...new Set([...parsed.fileNames, ...sources.keys()])];
-    const program = nativeProgram(api, fileNames, compilerOptions, sources);
+    const fileNames = [...new Set([...parsed.fileNames.map((name) => resolve(name)), ...sources.keys()])];
+    const snapshot = nativeSnapshot(api, fileNames, compilerOptions, sources);
+    const program = snapshot.operation.createdPrograms[0];
     return {
+      api,
       projectFile: resolve(projectFile),
       compilerOptions,
       fileNames,
       program,
       checker: program.getProject().checker,
-      [Symbol.dispose]: () => api.close(),
+      [Symbol.dispose]: () => (options.api ? snapshot.dispose() : api.close()),
     };
   } catch (error) {
-    api.close();
+    if (!options.api) api.close();
     throw error;
   }
 }
@@ -328,6 +336,7 @@ export function checkProject(projectFile: string, options: TypeScriptCheckOption
         ...options,
         compilerOptions: context.compilerOptions,
         sourceFile,
+        api: context.api,
         typeChecker: context.checker,
       };
       const discovered = discoverQueries(sourceText, fileName, fileOptions);
@@ -379,27 +388,29 @@ export function emitSource(
     ...options,
     compilerOptions,
     sourceFile,
+    api: context.api,
     typeChecker: checker,
   });
   const lowered = lowerSourceFile(sourceFile, discovered, "runtime");
   const path = resolve(fileName);
-  using api = lowered.chunks.length ? new API() : undefined;
-  const program = api
-    ? nativeProgram(api, [path], compilerOptions, new Map([[path, lowered.sourceText]]))
-    : context.program;
+  using snapshot = lowered.chunks.length
+    ? nativeSnapshot(context.api, [path], compilerOptions, new Map([[path, lowered.sourceText]]))
+    : undefined;
+  const program = snapshot?.operation.createdPrograms[0] ?? context.program;
   const emitted = program.getJavaScriptEmit([path]);
   const record = { fileName, sourceText, lowered };
-  const diagnostics = [
-    ...lowered.diagnostics,
-    ...emitted.diagnostics.map((diagnostic) => ({
+  const diagnostics = [...lowered.diagnostics];
+  for (const diagnostic of emitted.diagnostics) {
+    if (diagnostic.fileName && resolve(diagnostic.fileName) !== path) continue;
+    const start = Math.max(0, diagnostic.pos);
+    const end = Math.max(start, diagnostic.end);
+    diagnostics.push({
       code: `TS${diagnostic.code}`,
       message: flattenDiagnosticMessage(diagnostic, " "),
-      severity: "error" as const,
-      range: lowered.chunks.length
-        ? mapGeneratedRange(record, diagnostic.pos, diagnostic.end)
-        : { start: diagnostic.pos, end: diagnostic.end },
-    })),
-  ];
+      severity: "error",
+      range: diagnostic.fileName && lowered.chunks.length ? mapGeneratedRange(record, start, end) : { start, end },
+    });
+  }
   let outputText = "";
   let sourceMapText: string | undefined;
   for (const [name, output] of emitted.outputFiles) {

@@ -183,7 +183,7 @@ export async function validateSupport({ root = scriptRoot } = {}) {
           fail("SUPPORT_TARGET_MISSING_TEST", `${id}: missing ${entry.file}.`);
         }
         titles = new Set();
-        const source = api.createSourceFile(entry.file, content).sourceFile;
+        const retained = api.createSourceFile(entry.file, content);
         function visit(node) {
           if (
             ts.isCallExpression(node) &&
@@ -204,7 +204,11 @@ export async function validateSupport({ root = scriptRoot } = {}) {
             titles.add(node.arguments[0].text);
           node.forEachChild(visit);
         }
-        visit(source);
+        try {
+          visit(retained.sourceFile);
+        } finally {
+          retained.dispose();
+        }
         sourceCache.set(entry.file, titles);
       }
       if (!titles.has(entry.title))

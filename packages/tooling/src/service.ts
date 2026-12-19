@@ -84,10 +84,10 @@ export function createLanguageService(options: LanguageServiceOptions): SqlBraid
     const key = contentKey(fileName, sourceText);
     const cached = files.get(key);
     if (cached) return cached;
-    const sourceFile = semanticOptions.program?.getSourceFile(fileName);
-    const discovered = discoverQueries(sourceText, fileName, {
+    const context = internalOptions.sourceOptions?.(fileName, sourceText);
+    const discovered = discoverQueries(sourceText, context?.sourceFile?.fileName ?? fileName, {
       ...semanticOptions,
-      ...(sourceFile ? { sourceFile } : {}),
+      ...context,
     });
     const value: FileAnalysis = {
       sourceText,
@@ -102,10 +102,10 @@ export function createLanguageService(options: LanguageServiceOptions): SqlBraid
     const key = contentKey(fileName, sourceText);
     const cached = overlays.get(key);
     if (cached) return cached;
-    const sourceFile = semanticOptions.program?.getSourceFile(fileName);
-    const value = createVirtualOverlay(sourceText, fileName, {
+    const context = internalOptions.sourceOptions?.(fileName, sourceText);
+    const value = createVirtualOverlay(sourceText, context?.sourceFile?.fileName ?? fileName, {
       ...semanticOptions,
-      ...(sourceFile ? { sourceFile } : {}),
+      ...context,
     });
     cacheSet(overlays, key, value, maxEntries);
     return value;
@@ -136,7 +136,11 @@ export function createLanguageService(options: LanguageServiceOptions): SqlBraid
     const key = contentKey(fileName, sourceText);
     const cached = diagnosticsCache.get(key);
     if (cached) return cached;
-    const detailed = checkSourceDetailed(sourceText, fileName, semanticOptions);
+    const context = internalOptions.sourceOptions?.(fileName, sourceText);
+    const detailed = checkSourceDetailed(sourceText, context?.sourceFile?.fileName ?? fileName, {
+      ...semanticOptions,
+      ...context,
+    });
     const value: ToolingDiagnostic[] = [
       ...detailed.braidDiagnostics.map((diagnostic) => ({ ...diagnostic, provenance: "braid" as const })),
       // oxlint-disable-next-line no-map-spread -- Attach provenance without mutating compiler-owned diagnostics.
@@ -290,7 +294,8 @@ export function createLanguageService(options: LanguageServiceOptions): SqlBraid
     offset: number,
     cancellation?: Cancellation,
   ): Promise<readonly Location[]> {
-    if (cancellation?.isCancellationRequested) return [];
+    const cancelled = () => cancellation?.isCancellationRequested || internalOptions.isCurrent?.() === false;
+    if (cancelled()) return [];
     const current = analysis(sourceText, fileName);
     const lexical = queryAt(current, offset, true);
     if (!lexical) return [];
@@ -305,11 +310,11 @@ export function createLanguageService(options: LanguageServiceOptions): SqlBraid
     const results: Location[] = [];
     const seenFiles = new Set<string>();
     const visit = async (document: SourceDocument): Promise<boolean> => {
-      if (cancellation?.isCancellationRequested) return false;
+      if (cancelled()) return false;
       if (seenFiles.has(document.fileName)) return true;
       seenFiles.add(document.fileName);
       const indexed = analysis(document.sourceText, document.fileName);
-      if (cancellation?.isCancellationRequested) return false;
+      if (cancelled()) return false;
       for (const item of indexed.queries) {
         if (relation)
           for (const use of item.relationUses)
@@ -343,7 +348,7 @@ export function createLanguageService(options: LanguageServiceOptions): SqlBraid
               );
       }
       await new Promise<void>((resolvePromise) => setImmediate(resolvePromise));
-      return !cancellation?.isCancellationRequested;
+      return !cancelled();
     };
     for (const document of [{ fileName, sourceText }, ...(options.sources ?? [])]) {
       // eslint-disable-next-line no-await-in-loop -- Visit in order and yield between files so cancellation stops further indexing.
@@ -352,11 +357,11 @@ export function createLanguageService(options: LanguageServiceOptions): SqlBraid
     const sourceLoader = internalOptions[SOURCE_FILE_LOADER];
     for (const sourcePath of internalOptions.sourceFiles ?? []) {
       if (seenFiles.has(sourcePath)) continue;
-      if (cancellation?.isCancellationRequested) return [];
+      if (cancelled()) return [];
       // eslint-disable-next-line no-await-in-loop -- Load only the next file after the prior visit's cancellation check.
       const document = sourceLoader ? await sourceLoader(sourcePath, cancellation) : undefined;
       // eslint-disable-next-line no-await-in-loop -- Finish this visit before advancing the shared reference index.
-      if (document && !(await visit(document))) return [];
+      if (cancelled() || (document && !(await visit(document)))) return [];
     }
     return unique(
       results,

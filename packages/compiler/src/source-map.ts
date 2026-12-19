@@ -1,5 +1,5 @@
 import { GenMapping, addSegment, setSourceContent, toEncodedMap } from "@jridgewell/gen-mapping";
-import { discoverQueries, sourceFileFor } from "./discovery.js";
+import { discoverQueries, sourceContextFor } from "./discovery.js";
 import { lowerSourceFile, type LoweredSource } from "./lowering.js";
 import type { SourceMap, SourceMapOrigin, TransformSourceOptions, TransformSourceResult } from "./types.js";
 
@@ -111,8 +111,8 @@ export function transformSource(
 ): TransformSourceResult {
   // ponytail: avoid the TypeScript parser for the overwhelmingly common unrelated-module path.
   if (!sourceText.includes("@braid")) return { code: sourceText, map: null, diagnostics: [] };
-  const sourceFile = sourceFileFor(sourceText, fileName, options);
-  const discovered = discoverQueries(sourceText, fileName, { ...options, sourceFile });
+  const { sourceFile, typeChecker } = sourceContextFor(sourceText, fileName, options);
+  const discovered = discoverQueries(sourceText, fileName, { ...options, sourceFile, typeChecker });
   const lowered = lowerSourceFile(sourceFile, discovered, "runtime");
   return {
     code: lowered.sourceText,

@@ -1,6 +1,6 @@
-import { discoverQueries, type DiscoveredQuery } from "@sqlbraid/compiler";
+import { parseTemplate, postgresDialect, SqlRenderError } from "@sqlbraid/template";
 
-type Nodes = DiscoveredQuery["ir"]["nodes"];
+type Nodes = ReturnType<typeof parseTemplate>["nodes"];
 const bindType = "string | number | boolean | bigint | Date | Uint8Array | null";
 const parameter = /^([A-Za-z_]\w*)(?:\s*:\s*(string|number|boolean|bigint|Date|Uint8Array)(\s*\|\s*null)?)?$/u;
 
@@ -18,6 +18,8 @@ export class SqlFileError extends Error {
 export function sqlModule(content: string) {
   const names: string[] = [];
   const starts: number[] = [];
+  const segments: string[] = [];
+  let cursor = 0;
   const fields = new Map<string, { type?: string }>();
   const template = content.replace(/\\|`|\$\{([^}]*)\}|\$\{/gu, (token, body: string | undefined, index: number) => {
     if (!token.startsWith("${")) return "\\" + token;
@@ -29,6 +31,8 @@ export function sqlModule(content: string) {
         index + token.length,
       );
     const [, name, type, nullable] = match;
+    segments.push(content.slice(cursor, index));
+    cursor = index + token.length;
     names.push(name);
     starts.push(index + 2);
     const field = fields.get(name) ?? {};
@@ -43,8 +47,27 @@ export function sqlModule(content: string) {
   });
   const source = `import { sql } from "@sqlbraid/template";
 export default function query(${names.length ? "params" : ""}) { return sql.rows\`${template}\`; }`;
-  const { queries, diagnostics } = discoverQueries(source, "query.js", {});
-  if (!queries[0] || diagnostics.length) throw new Error(diagnostics[0]?.message ?? "Invalid SQL template.");
+  segments.push(content.slice(cursor));
+  // Parse original SQL, not the escaped JavaScript wrapper. A hole occupies one parser unit.
+  function sqlOffset(offset: number) {
+    for (const [i, segment] of segments.entries()) {
+      if (offset <= segment.length) {
+        const end = i === starts.length ? content.length : starts[i] - 2;
+        return end - segment.length + offset;
+      }
+      offset -= segment.length + 1;
+    }
+    return content.length;
+  }
+  let ir: ReturnType<typeof parseTemplate>;
+  try {
+    ir = parseTemplate(Object.assign(segments, { raw: segments.slice() }), postgresDialect.lexicalProfile);
+  } catch (error) {
+    if (!(error instanceof SqlRenderError)) throw error;
+    const start = "start" in error && typeof error.start === "number" ? sqlOffset(error.start) : 0;
+    const end = "end" in error && typeof error.end === "number" ? sqlOffset(error.end) : content.length;
+    throw new SqlFileError(error.message, start, end);
+  }
 
   let conditions = 0;
   function branch(index: number, children: Nodes, otherwise = "{}"): string {
@@ -72,7 +95,7 @@ export default function query(${names.length ? "params" : ""}) { return sql.rows
     if (keys.size) parts.push(`Pick<Fields, ${[...keys].join(" | ")}>`);
     return parts.join(" & ") || "{}";
   }
-  const requirements = required(queries[0].ir.nodes);
+  const requirements = required(ir.nodes);
   // Bound TypeScript's intersection-of-unions expansion for independent guards.
   const params = conditions > 0 && conditions <= 6 ? `Partial<Fields> & ${requirements}` : "Fields";
   return { source, names, starts, fields, params };

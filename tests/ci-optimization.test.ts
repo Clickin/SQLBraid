@@ -19,6 +19,9 @@ test("runtime compatibility rejects unknown cells, packages, and drivers", async
     await cp(join(root, "packages"), join(directory, "packages"), { recursive: true });
     await cp(join(root, "scripts"), join(directory, "scripts"), { recursive: true });
     await cp(join(root, "tests/scripts"), join(directory, "tests/scripts"), { recursive: true });
+    await writeFile(join(directory, ".nvmrc"), "0.0.0");
+    await assert.rejects(validateRuntimeCompatibility({ root: directory }), /\.nvmrc must match/u);
+    await cp(join(root, ".nvmrc"), join(directory, ".nvmrc"));
     const manifestPath = join(directory, "support/runtime-compatibility.json");
     const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
     const driverCell = manifest.cells.find(
