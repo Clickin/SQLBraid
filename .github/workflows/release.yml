@@ -102,7 +102,7 @@ jobs:
             exit 1
           }
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            if [[ "$GITHUB_REF_NAME" =~ ^v(.+)$ ]]; then
+            if [[ "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+.*)$ ]]; then
               package="sqlbraid"
               release_version="${BASH_REMATCH[1]}"
             elif [[ "$GITHUB_REF_NAME" =~ ^([a-z0-9][a-z0-9._-]*)-v(.+)$ ]]; then

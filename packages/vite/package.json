@@ -1,6 +1,6 @@
 {
   "name": "@sqlbraid/vite",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Vite integration for SQLBraid guarded-template lowering",
   "keywords": [
     "compiler",

@@ -39,7 +39,7 @@ export async function assertReleaseWorkflows(env = process.env, request = fetch)
     throw new Error("Release workflow verification requires an exact tag SHA, repository, and GITHUB_TOKEN.");
   }
   const evidence = [];
-  const workflows = ref.startsWith("refs/tags/v")
+  const workflows = /^refs\/tags\/v\d+\./u.test(ref)
     ? requiredReleaseWorkflows
     : [".github/workflows/runtime-portability.yml"];
   for (const workflow of workflows) {
